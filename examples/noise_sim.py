@@ -54,9 +54,9 @@ def main():
     dt = args.dt
 
     # PMA disk, initially magnetised along +z
-    disk = circular_mask(n[0] / 2 - 0.5, n[1] / 2 - 0.5, n[0] / 2, span_grid(n))[..., 0]
-    m = np.zeros(n + (3,), dtype=DTYPE)
-    m[disk, 2] = 1.0
+    disk = circular_mask(n[0] / 2 - 0.5, n[1] / 2 - 0.5, n[0] / 2, span_grid(n))[0]
+    m = np.zeros((3,) + n, dtype=DTYPE)
+    m[2][disk] = 1.0
 
     grains = voronoi_grains(n, args.grains, seed=args.seed) * disk
     band = {"f_min": 1.0 / (args.steps * dt) / 10, "f_max": 0.5 / dt}

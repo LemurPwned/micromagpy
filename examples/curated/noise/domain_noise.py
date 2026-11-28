@@ -50,7 +50,7 @@ def bar_labels(n_domains: int) -> np.ndarray:
 
 
 def domain_anisotropy(mode: str, n_domains: int, sigma: float, seed: int = 0):
-    """Per-cell K (n) and axis (n + (3,)), plus the per-bar values."""
+    """Per-cell K (n) and axis ((3,) + n), plus the per-bar values."""
     rng = np.random.default_rng(seed)
     labels = bar_labels(n_domains)
     kinds = []
@@ -65,14 +65,14 @@ def domain_anisotropy(mode: str, n_domains: int, sigma: float, seed: int = 0):
             axis_bar[i] = [np.sin(tilt) * np.cos(phi), np.sin(tilt) * np.sin(phi), np.cos(tilt)]
         else:
             axis_bar[i] = [np.cos(tilt), np.sin(tilt), 0.0]
-    return K_bar[labels], axis_bar[labels], labels, K_bar, axis_bar, kinds
+    return K_bar[labels], np.moveaxis(axis_bar[labels], -1, 0), labels, K_bar, axis_bar, kinds
 
 
 def initial_state(axis_cells):
     m = axis_cells.copy()
     # pick the hemisphere: +z for PMA-like axes, +x for in-plane axes
-    sign = np.where(np.abs(m[..., 2]) > 0.5, np.sign(m[..., 2]), np.sign(m[..., 0]))
-    return m * sign[..., None]
+    sign = np.where(np.abs(m[2]) > 0.5, np.sign(m[2]), np.sign(m[0]))
+    return m * sign
 
 
 def run(mode, n_domains, sigma, time, seed=0, frame_every=None):
@@ -80,7 +80,7 @@ def run(mode, n_domains, sigma, time, seed=0, frame_every=None):
 
     With ``frame_every`` the run goes in jitted chunks of that many steps and also
     returns the per-bar averages every step (``bar_m``) and the m maps at the
-    chunk starts (``frames``, as ``(t, step, m[:, :, 0])``).
+    chunk starts (``frames``, as ``(t, step, m[..., 0])``).
     """
     K, axes, labels, *_ = domain_anisotropy(mode, n_domains, sigma, seed)
     field = mj.make_field(n, dx, ms, A, K=K, kaxis=axes)
@@ -93,12 +93,12 @@ def run(mode, n_domains, sigma, time, seed=0, frame_every=None):
     counts = onehot.sum((0, 1, 2))[:, None]
 
     def observe(mm):
-        return mm.mean((0, 1, 2)), jnp.einsum("xyzb,xyzc->bc", onehot, mm) / counts
+        return mm.mean((1, 2, 3)), jnp.einsum("xyzb,cxyz->bc", onehot, mm) / counts
 
     chunk = jax.jit(lambda mm, k: mj.run(mm, field, damping, dt, frame_every, sigma=sig, key=k, observe=observe))
     frames, m_avg, bar_m = [], [], []
     for k in range(steps // frame_every):
-        frames.append((k * frame_every * dt, k * frame_every, np.asarray(m[:, :, 0, :])))
+        frames.append((k * frame_every * dt, k * frame_every, np.asarray(m[..., 0])))
         out = chunk(m, jax.random.fold_in(key, k))
         m = out["m"]
         m_avg.append(np.asarray(out["m_avg"][0]))
@@ -250,7 +250,7 @@ def gif(args):
         extent = (0, n[0] * dx[0] * 1e9, 0, n[1] * dx[1] * 1e9)
         for c, name in enumerate(("m_x", "m_y", "m_z")):
             ax = fig.add_subplot(gs[c, 0])
-            im = ax.imshow(frames[0][2][..., c].T, origin="lower", extent=extent, vmin=-1, vmax=1, cmap="RdBu_r")
+            im = ax.imshow(frames[0][2][c].T, origin="lower", extent=extent, vmin=-1, vmax=1, cmap="RdBu_r")
             for b in range(1, N):
                 ax.axvline(b * n[0] / N * dx[0] * 1e9, color="k", lw=0.8)
             for b in range(N):
@@ -288,7 +288,7 @@ def gif(args):
         def update(k):
             t, i, mk = frames[k]
             for c in range(3):
-                ims[c].set_data(mk[..., c].T)
+                ims[c].set_data(mk[c].T)
             bz = bar_m[: i + 1 : every, :, 2]
             for b, line in enumerate(lines):
                 line.set_data(times[: k + 1], bz[: k + 1, b])

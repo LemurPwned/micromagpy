@@ -52,14 +52,14 @@ def main():
     steps = round(2 * pulse / dt)
     field = mj.make_field(n, dx, ms, A, K=K, kaxis=(0, 0, 1), dtype=dtype)
     sigma = mj.thermal_sigma(dx, ms, damping, T, dt)
-    m0 = jnp.zeros(n + (3,), dtype).at[..., 2].set(1.0)
+    m0 = jnp.zeros((3,) + n, dtype).at[2].set(1.0)
 
     def one(h, d, key):
         on = lambda t: jnp.where(t < pulse, 1.0, 0.0)  # noqa: E731
         torque = mj.sot(lambda t: args.fl_ratio * d * on(t), lambda t: d * on(t), (0, 1, 0))
         out = mj.run(m0, field, damping, dt, steps, h_ext=lambda t: jnp.array([1.0, 0, 0], dtype) * h,
                      extra=torque, sigma=sigma, key=key, record_every=steps)
-        return out["m"][..., 2].mean()
+        return out["m"][2].mean()
 
     keys = jax.random.split(jax.random.PRNGKey(0), args.replicas)
     batch = jax.jit(jax.vmap(jax.vmap(jax.vmap(one, (None, None, 0)), (None, 0, None)), (0, None, None)))

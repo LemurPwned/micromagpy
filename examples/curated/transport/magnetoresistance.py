@@ -39,10 +39,10 @@ def sweep(u, H):
     def point(m, h):
         res = mj.relax(m, FIELD, ms, h_ext=h * u, torque_tol=1e-4, tol=1e-6)
         m = res["m"]
-        obs = jnp.stack([(m[..., 0] ** 2).mean(), (m[..., 1] ** 2).mean(), (m[..., 0] * m[..., 1]).mean(), m[..., 2].mean()])
+        obs = jnp.stack([(m[0] ** 2).mean(), (m[1] ** 2).mean(), (m[0] * m[1]).mean(), m[2].mean()])
         return m, (obs, res["steps"])
 
-    return jax.lax.scan(point, jnp.zeros(n + (3,)).at[..., 2].set(1.0), H)[1]
+    return jax.lax.scan(point, jnp.zeros((3,) + n).at[2].set(1.0), H)[1]
 
 
 def main():

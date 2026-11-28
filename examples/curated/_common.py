@@ -74,7 +74,7 @@ def demag_factors(n, dx, mask=None):
 
     mask = np.ones(n, bool) if mask is None else mask
     f = compute_demag_tensor(n, dx)
-    return [float(-compute_hdemag(mask[..., None] * np.eye(3)[c], f, n)[mask, c].mean()) for c in range(3)]
+    return [float(-compute_hdemag(np.eye(3)[c].reshape(3, 1, 1, 1) * mask, f, n)[c][mask].mean()) for c in range(3)]
 
 
 def macrospin(n, dx, ms, K, kaxis=(0, 0, 1), damping=0.01, mask=None, m0=(0, 0, 1), stt=None):
@@ -109,7 +109,7 @@ def stack_demag_factors(stack):
     out = []
     for layer, mask in zip(stack.layers, stack.masks):
         one = Stack([Layer(layer.shape, layer.thickness, ms=1.0)], stack.cell)
-        out.append([float(-np.asarray(one.field()(one.uniform(np.eye(3)[c])))[0][mask, c].mean()) for c in range(3)])
+        out.append([float(-np.asarray(one.field()(one.uniform(np.eye(3)[c])))[c, 0][mask].mean()) for c in range(3)])
     return out
 
 

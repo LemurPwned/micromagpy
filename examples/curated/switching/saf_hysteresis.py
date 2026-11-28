@@ -49,7 +49,7 @@ def loops(st, H, angles):
         u = jnp.array([jnp.cos(phi), jnp.sin(phi), 0.0])
         # along the first field, the layers split by +-0.01 rad to break the symmetry
         d = phi + jnp.array([1e-2, -1e-2])
-        m0 = jnp.stack([jnp.cos(d), jnp.sin(d), jnp.zeros(2)], -1)[:, None, None, :] * st.masks[..., None]
+        m0 = jnp.stack([jnp.cos(d), jnp.sin(d), jnp.zeros(2)])[:, :, None, None] * st.masks
 
         def point(m, h):
             r = st.relax(m, h_ext=h * u, torque_tol=1e-4, tol=1e-6)

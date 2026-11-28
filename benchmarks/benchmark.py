@@ -80,9 +80,9 @@ def jax_step(n, dx, dtype):
     pref = GAMMA / (1 + 0.02**2)
 
     def step(m, _):
-        c = jnp.cross(m, field(m))
-        m = m - 1e-13 * pref * (c + 0.02 * jnp.cross(m, c))
-        return m / jnp.linalg.norm(m, axis=-1, keepdims=True), None
+        c = jnp.cross(m, field(m), axis=0)
+        m = m - 1e-13 * pref * (c + 0.02 * jnp.cross(m, c, axis=0))
+        return m / jnp.linalg.norm(m, axis=0, keepdims=True), None
 
     steps = jax.jit(lambda m: jax.lax.scan(step, m, None, length=100)[0])
     return lambda m: steps(m).block_until_ready()
@@ -98,8 +98,9 @@ def main(machine):
     compute_demag_tensor((4, 3, 2), (1e-9, 1e-9, 1e-9))  # JIT warm-up
     results = []
     for n, dx in MESHES:
-        m = rng.normal(size=n + (3,))
+        m = rng.normal(size=n + (3,))  # the original code's layout
         m /= np.linalg.norm(m, axis=-1, keepdims=True)
+        m_soa = np.ascontiguousarray(np.moveaxis(m, -1, 0))  # micromagpy: (3,) + n
         t = time.perf_counter()
         f_new = compute_demag_tensor(n, dx)
         t_tensor_new = time.perf_counter() - t
@@ -112,10 +113,10 @@ def main(machine):
             t_tensor_old = None
         f_old = np.fft.fftn(n_real, axes=tuple(i for i in range(3) if n[i] > 1))
         t_old = best_of(lambda: old_step(m, f_old, n, dx))
-        t_new = best_of(lambda: new_step(m, f_new, n, dx))
+        t_new = best_of(lambda: new_step(m_soa, f_new, n, dx))
         jax_ms = {}
         for name, dtype in (("f64", jnp.float64), ("f32", jnp.float32)):
-            fn, mj_ = jax_step(n, dx, dtype), jnp.asarray(m, dtype)
+            fn, mj_ = jax_step(n, dx, dtype), jnp.asarray(m_soa, dtype)
             jax_ms[name] = round(best_of(lambda: fn(mj_), repeat=5, number=2) / 100 * 1e3, 3)
         row = {
             "mesh": "x".join(map(str, n)),

@@ -49,15 +49,15 @@ def main():
     kT = BOLTZMANN * T
     # shape anisotropy of the disk from the demag field of uniform m_z and m_x
     f_demag = compute_demag_tensor(n, dx)
-    nz_minus_nx = [-compute_hdemag(disk[..., None] * np.eye(3)[c], f_demag, n)[disk, c].mean() for c in (2, 0)]
+    nz_minus_nx = [-compute_hdemag(np.eye(3)[c].reshape(3, 1, 1, 1) * disk, f_demag, n)[c][disk].mean() for c in (2, 0)]
     nz_minus_nx = nz_minus_nx[0] - nz_minus_nx[1]
     Ku = args.delta * kT / V + 0.5 * MU0 * ms**2 * nz_minus_nx
     h_scale = kT / (MU0 * ms * V)  # field at which the Zeeman energy is kT
     fields = np.linspace(-3, 3, args.fields) * h_scale
     steps = round(args.time / dt)
 
-    m0 = np.zeros(n + (3,))
-    m0[disk] = (0, 0, 1)
+    m0 = np.zeros((3,) + n)
+    m0[2][disk] = 1.0
     field = mj.make_field(n, dx, ms, A, K=Ku, kaxis=(0, 0, 1))
     sigma = mj.thermal_sigma(dx, ms, damping, T, dt)
 

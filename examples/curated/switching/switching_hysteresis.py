@@ -39,9 +39,9 @@ def main():
     parser.add_argument("--points", type=int, default=120, help="points per quarter loop")
     parser.add_argument("--hmax", type=float, default=70e3)
     args = parser.parse_args()
-    disk = circular_mask(4.5, 4.5, 5.0, span_grid(n))[..., 0]
-    m = np.zeros(n + (3,))
-    m[disk] = (1.0, 0.1, 0.0)
+    disk = circular_mask(4.5, 4.5, 5.0, span_grid(n))[0]
+    m = np.zeros((3,) + n)
+    m[:, disk] = np.array([[1.0], [0.1], [0.0]])
     field = mj.make_field(n, dx, ms, A, K=Ku, kaxis=kaxis)
     q = args.points
     sweep = np.concatenate(
@@ -50,7 +50,7 @@ def main():
     )
     def point(m, h):
         res = mj.relax(m, field, ms, h_ext=jnp.array([h, 100.0, 0.0]), torque_tol=1e-4, tol=1e-6)
-        return res["m"], (res["m"][..., 0].sum() / disk.sum(), res["steps"])
+        return res["m"], (res["m"][0].sum() / disk.sum(), res["steps"])
 
     @jax.jit
     def loop(m):

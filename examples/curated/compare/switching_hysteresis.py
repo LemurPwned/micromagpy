@@ -26,7 +26,7 @@ ms, Ku = 1.03 / MU0, 8e3
 def main():
     micro = load_micromag("switching", "switching-hysteresis")
     H, q = micro["H"], int(micro["q"])
-    disk = circular_mask(4.5, 4.5, 5.0, span_grid(n))[..., 0]
+    disk = circular_mask(4.5, 4.5, 5.0, span_grid(n))[0]
     j = macrospin(n, dx, ms, Ku, kaxis=(1, 0, 0), damping=0.024, mask=disk, m0=(1, 0.1, 0.1))
     mx = []
     with timed("switching_hysteresis", points=len(H), solver="cmtj RK4, 10 ns per field"):

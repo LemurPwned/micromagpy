@@ -32,7 +32,7 @@ dt = 1e-12  # output interval (RK45)
 
 
 def run(j, field, steps):
-    m = jnp.zeros(n + (3,)).at[..., 0].set(1.0).at[..., 2].set(0.05)  # small seed tilt
+    m = jnp.zeros((3,) + n).at[0].set(1.0).at[2].set(0.05)  # small seed tilt
     stt = mj.stt(j, (0, 0, 1), dx[2], ms, polarisation=P, spacer_lambda=1.0)
     return mj.run(m, field, damping, dt, steps, extra=stt, solver="rk45", tol=1e-5)
 

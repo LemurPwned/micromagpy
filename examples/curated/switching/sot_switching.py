@@ -44,14 +44,14 @@ def sweep_points(hdl_max, points):
 def loop(field, hx, fl, sweep, pulse):
     """One current loop: per point a pulse (RK45) then relaxation with the current off; returns <m_z>, steps."""
     h_bias = jnp.array([1.0, 0.0, 0.0]) * hx
-    m = mj.relax(jnp.zeros(n + (3,)).at[..., 2].set(1.0), field, ms, h_ext=h_bias)["m"]
+    m = mj.relax(jnp.zeros((3,) + n).at[2].set(1.0), field, ms, h_ext=h_bias)["m"]
     steps = round(pulse / dt)
 
     def point(m, hdl):
         res = mj.run(m, field, damping, dt, steps, h_ext=lambda t: h_bias, extra=mj.sot(fl * hdl, hdl, (0, 1, 0)),
                      solver="rk45", tol=1e-5, record_every=steps)
         m = mj.relax(res["m"], field, ms, h_ext=h_bias)["m"]
-        return m, (m[..., 2].mean(), res["rk45_steps"])
+        return m, (m[2].mean(), res["rk45_steps"])
 
     return jax.lax.scan(point, m, sweep)[1]
 

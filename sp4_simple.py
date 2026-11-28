@@ -44,9 +44,9 @@ if __name__ == "__main__":
     demag_end = time.time()
     print("Demag setup took: ", demag_end - demag_start)
     # initialize magnetization that relaxes into s-state
-    m = np.zeros(n + (3,), dtype=DTYPE)
-    m[1:-1, :, :, 0] = 1.0
-    m[(-1, 0), :, :, 1] = 1.0
+    m = np.zeros((3,) + n, dtype=DTYPE)
+    m[0, 1:-1] = 1.0
+    m[1, [-1, 0]] = 1.0
 
     # relax
     alpha = 1.00
@@ -65,7 +65,7 @@ if __name__ == "__main__":
     # switch
     alpha = 0.02
     dt = 5e-15
-    h_zee = np.tile([-24.6e-3 / mu0, +4.3e-3 / mu0, 0.0], np.prod(n)).reshape(m.shape)
+    h_zee = np.array([-24.6e-3 / mu0, +4.3e-3 / mu0, 0.0])
     stime = 1e-9
     with open("sp4.dat", "w") as f:
         for i in tqdm(range(int(stime / dt))):
@@ -73,7 +73,7 @@ if __name__ == "__main__":
                 "%f %f %f %f\n"
                 % (
                     (i * 1e9 * dt,)
-                    + tuple(map(lambda i: np.mean(m[:, :, :, i]), range(3)))
+                    + tuple(map(lambda i: np.mean(m[i]), range(3)))
                 )
             )
             m = llg(

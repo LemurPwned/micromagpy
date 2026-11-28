@@ -24,7 +24,7 @@ def simulation():
     y0 = n[1] // 2
     mask1 = circular_mask(x0, y0, r1, grid)
     m = mask1.astype(DTYPE) * 1.0
-    m_pad[: n[0], : n[1], : n[2], :] = m
+    m_pad[:, : n[0], : n[1], : n[2]] = m
     f_n_demag = compute_demag_tensor(n=n, dx=dx)
 
     kaxis = np.array([0, 0, 1])
@@ -58,7 +58,7 @@ def simulation():
         )
     alpha = 0.02
     dt = 1e-13
-    h_zee = np.tile([0, 0, 15e3], np.prod(n)).reshape(m.shape)
+    h_zee = np.array([0, 0, 15e3])
     stime = 5e-9
     start = time.time()
     buffer = []
@@ -67,7 +67,7 @@ def simulation():
         if np.isnan(m).any():
             print("NaN detected")
             return
-        buffer.append([i * 1e9 * dt] + [np.mean(m[..., i]) for i in range(3)])
+        buffer.append([i * 1e9 * dt] + [np.mean(m[i]) for i in range(3)])
         m = llg_torque(
             A=A,
             K=K,

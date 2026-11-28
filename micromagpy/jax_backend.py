@@ -14,6 +14,9 @@ The module sets ``XLA_PYTHON_CLIENT_PREALLOCATE=false`` unless already set:
 JAX otherwise grabs 75 % of device memory up front, which on GPUs that share
 memory with the host (GB10, Jetson) starves the rest of the system.
 
+The magnetisation has shape ``(3, nx, ny, nz)`` (components first, as in
+the NumPy path); 3-vectors (fields, axes, polarisations) broadcast over it.
+
 Example::
 
     field = make_field(n, dx, ms, A, K=Ku, kaxis=(0, 0, 1))
@@ -33,7 +36,7 @@ import jax  # noqa: E402
 import jax.numpy as jnp  # noqa: E402
 import numpy as np  # noqa: E402
 
-from .config import BOLTZMANN, GAMMA, MU0  # noqa: E402
+from .config import BOLTZMANN, GAMMA, MU0, vec  # noqa: E402
 from .solvers import _A, _B5, _C, _E  # noqa: E402  (Dormand-Prince tableau)
 from .torques import ELECTRON_CHARGE, HBAR  # noqa: E402
 from .demag import compute_demag_tensor_real  # noqa: E402
@@ -54,8 +57,8 @@ def make_field(n, dx, ms, A, K=0.0, kaxis=(0, 0, 1), demag=True, dtype=jnp.float
     cex = 2 * A / (MU0 * ms)
     idx2 = [1.0 / d**2 for d in dx]
     hk = jnp.asarray(np.broadcast_to(np.asarray(K, float) * 2 / (MU0 * ms), n), dtype)
-    u = np.broadcast_to(np.asarray(kaxis, float), n + (3,))
-    norm = np.linalg.norm(u, axis=-1, keepdims=True)
+    u = np.broadcast_to(vec(np.asarray(kaxis, float)), (3,) + n)
+    norm = np.linalg.norm(u, axis=0, keepdims=True)
     u = jnp.asarray(np.divide(u, norm, out=np.zeros(u.shape), where=norm > 0), dtype)
     if demag and axes:
         conv = demag_conv(n, dx, dtype)
@@ -64,22 +67,22 @@ def make_field(n, dx, ms, A, K=0.0, kaxis=(0, 0, 1), demag=True, dtype=jnp.float
     sym = ((0, 1, 2), (1, 3, 4), (2, 4, 5))
 
     def h(m):
-        mp = jnp.pad(m, ((1, 1), (1, 1), (1, 1), (0, 0)), mode="edge")
+        mp = jnp.pad(m, ((0, 0), (1, 1), (1, 1), (1, 1)), mode="edge")
         lap = (
-            (mp[2:, 1:-1, 1:-1] + mp[:-2, 1:-1, 1:-1] - 2 * m) * idx2[0]
-            + (mp[1:-1, 2:, 1:-1] + mp[1:-1, :-2, 1:-1] - 2 * m) * idx2[1]
-            + (mp[1:-1, 1:-1, 2:] + mp[1:-1, 1:-1, :-2] - 2 * m) * idx2[2]
+            (mp[:, 2:, 1:-1, 1:-1] + mp[:, :-2, 1:-1, 1:-1] - 2 * m) * idx2[0]
+            + (mp[:, 1:-1, 2:, 1:-1] + mp[:, 1:-1, :-2, 1:-1] - 2 * m) * idx2[1]
+            + (mp[:, 1:-1, 1:-1, 2:] + mp[:, 1:-1, 1:-1, :-2] - 2 * m) * idx2[2]
         )
-        out = cex * lap + (hk * jnp.sum(m * u, -1))[..., None] * u
+        out = cex * lap + hk * jnp.sum(m * u, 0) * u
         if D:  # missing neighbours (edges, empty cells) contribute nothing
-            m0 = jnp.pad(m, ((1, 1), (1, 1), (0, 0), (0, 0)))
-            gx, gy = m0[2:, 1:-1] - m0[:-2, 1:-1], m0[1:-1, 2:] - m0[1:-1, :-2]
+            m0 = jnp.pad(m, ((0, 0), (1, 1), (1, 1), (0, 0)))
+            gx, gy = m0[:, 2:, 1:-1] - m0[:, :-2, 1:-1], m0[:, 1:-1, 2:] - m0[:, 1:-1, :-2]
             cx, cy = D / (MU0 * ms * dx[0]), D / (MU0 * ms * dx[1])
-            out = out + jnp.stack([cx * gx[..., 2], cy * gy[..., 2], -cx * gx[..., 0] - cy * gy[..., 1]], -1)
+            out = out + jnp.stack([cx * gx[2], cy * gy[2], -cx * gx[0] - cy * gy[1]])
         if not demag:
             return out
         if not axes:
-            return out + ms * jnp.stack([sum(fn[..., r[j]] * m[..., j] for j in range(3)) for r in sym], -1)
+            return out + ms * jnp.stack([sum(fn[..., r[j]] * m[j] for j in range(3)) for r in sym])
         return out + ms * conv(m)
 
     return h
@@ -87,38 +90,40 @@ def make_field(n, dx, ms, A, K=0.0, kaxis=(0, 0, 1), demag=True, dtype=jnp.float
 
 
 def demag_conv(n, dx, dtype=jnp.float64) -> Callable:
-    """Return ``conv(m)``: the demag field per unit Ms, ``N * m`` (``m`` of shape ``n + (3,)``).
+    """Return ``conv(m)``: the demag field per unit Ms, ``N * m`` (``m`` of shape ``(3,) + n``).
 
     The Newell tensor is even (diagonal) or odd in two axes (off-diagonal), so
     its FFT is real: only the real part is kept (a symmetrised kernel, half the
     memory traffic), and components that vanish (xz, yz of a single layer)
-    are skipped. Single-cell axes are squeezed and components put first, so
-    every FFT runs along the last, contiguous axis. The FFTs are pruned: each
-    1D transform runs only over the rows that are not zero padding (forward)
-    or not discarded (inverse). About 1.5x faster than a padded ``rfftn`` of
-    the ``n + (3,)`` array on a GPU.
+    are skipped. Single-cell axes are squeezed, so every FFT runs along the
+    last, contiguous axis. The FFTs are pruned: each 1D transform runs only
+    over the rows that are not zero padding (forward) or not discarded
+    (inverse). About 1.5x faster than a padded ``rfftn`` on a GPU.
     """
     axes, P = fft_axes(n), padded_shape(n)
     sub = tuple(n[a] for a in axes)
     k = np.fft.rfftn(compute_demag_tensor_real(n, dx), axes=axes).real.reshape(
         tuple(P[a] for a in axes[:-1]) + (P[axes[-1]] // 2 + 1, 6))
     used = [c for c in range(6) if np.abs(k[..., c]).max() > 1e-12 * np.abs(k).max()]
-    kern = {c: jnp.asarray(k[..., c], dtype) for c in used}
+    # the spectrum is kept with the spatial axes reversed: one transpose after the rfft
+    # (and one before the irfft) instead of XLA transposing around every non-last FFT
+    kern = {c: jnp.asarray(k[..., c].T, dtype) for c in used}
     sym = ((0, 1, 2), (1, 3, 4), (2, 4, 5))
     d = len(axes)
+    rev = (0,) + tuple(range(d, 0, -1))
 
     def conv(m):
-        x = jnp.moveaxis(m, -1, 0).reshape((3,) + sub)
-        x = jnp.fft.rfft(x, n=P[axes[-1]], axis=-1)
+        x = jnp.fft.rfft(m.reshape((3,) + sub), n=P[axes[-1]], axis=-1).transpose(rev)
         for i in reversed(range(d - 1)):
-            x = jnp.fft.fft(x, n=P[axes[i]], axis=i + 1)
+            x = jnp.fft.fft(x, n=P[axes[i]], axis=d - i)
         y = jnp.stack([sum(kern[r[j]] * x[j] for j in range(3) if r[j] in kern) for r in sym])
         for i in range(d - 1):
-            y = jax.lax.slice_in_dim(jnp.fft.ifft(y, axis=i + 1), 0, sub[i], axis=i + 1)
-        y = jnp.fft.irfft(y, n=P[axes[-1]], axis=-1)[..., : sub[-1]]
-        return jnp.moveaxis(y.reshape((3,) + tuple(n)), 0, -1).astype(m.dtype)
+            y = jax.lax.slice_in_dim(jnp.fft.ifft(y, axis=d - i), 0, sub[i], axis=d - i)
+        y = jnp.fft.irfft(y.transpose(rev), n=P[axes[-1]], axis=-1)[..., : sub[-1]]
+        return y.reshape((3,) + tuple(n)).astype(m.dtype)
 
     return conv
+
 
 def _as_fn(x):
     return x if callable(x) else (lambda t: x)
@@ -126,15 +131,14 @@ def _as_fn(x):
 
 def _torque(p, coefficients) -> Callable:
     """``extra(m, t, alpha, pref) = -pref (afl m x p + adl m x (m x p))`` with ``(afl, adl) = coefficients(m, t, alpha)``."""
-    p = jnp.asarray(p, float)
-    p = p / jnp.linalg.norm(p, axis=-1, keepdims=True)
+    p = vec(jnp.asarray(p, float))
+    p = p / jnp.linalg.norm(p, axis=0, keepdims=True)
 
     def extra(m, t, alpha, pref):
-        afl, adl = (jnp.asarray(a) for a in coefficients(m, t, alpha))
-        # per-cell amplitudes (shape n) get a component axis; per-layer ones are already (layers, 1, 1, 1)
-        afl, adl = (a if a.ndim == m.ndim else a[..., None] for a in (afl, adl))
-        q = jnp.cross(m, jnp.broadcast_to(p, m.shape))
-        return -pref * (afl * q + adl * jnp.cross(m, q))
+        # amplitudes: numbers, per-cell arrays of shape n, or per-layer (layers, 1, 1) for a Stack
+        afl, adl = coefficients(m, t, alpha)
+        q = _cross(m, p)
+        return -pref * (afl * q + adl * _cross(m, q))
 
     return extra
 
@@ -159,13 +163,13 @@ def stt(j, p, thickness, ms, polarisation=1.0, spacer_lambda=1.0, beta=0.0, kapp
     ``j`` (A/m^2) may be a number, a per-cell array or a traceable ``j(t)``.
     """
     jf = _as_fn(j)
-    pu = jnp.asarray(p, float)
-    pu = pu / jnp.linalg.norm(pu, axis=-1, keepdims=True)
+    pu = vec(jnp.asarray(p, float))
+    pu = pu / jnp.linalg.norm(pu, axis=0, keepdims=True)
     lam2 = spacer_lambda**2
 
     def coefficients(m, t, alpha):
         a_j = HBAR * jf(t) / (ELECTRON_CHARGE * MU0 * ms * thickness)
-        mp = jnp.sum(m * pu, -1)
+        mp = jnp.sum(m * pu, 0)
         if alternative:
             eta = polarisation / (1 + spacer_lambda * mp)
         else:
@@ -206,7 +210,7 @@ def coloured_noise(src) -> tuple:
         state = a * state + b * jax.random.normal(key, state.shape, state.dtype)
         x = state.sum(0) * amp
         if labels is not None:
-            x = x[labels]
+            x = jnp.moveaxis(x[labels], -1, 0)
         elif axes:
             x = jnp.real(jnp.fft.ifftn(jnp.fft.fftn(x, axes=axes) * kernel, axes=axes))
         h = x * axis if axis is not None else x
@@ -215,13 +219,18 @@ def coloured_noise(src) -> tuple:
     return jnp.asarray(g.state), step
 
 
+def _cross(a, b):
+    """``a x b`` over axis 0; ``jnp.cross(axis=0)`` transposes to and from the last axis."""
+    return jnp.stack([a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]])
+
+
 def _normalize(m):
-    norm = jnp.linalg.norm(m, axis=-1, keepdims=True)
+    norm = jnp.linalg.norm(m, axis=0, keepdims=True)
     return jnp.where(norm > 0, m / jnp.where(norm > 0, norm, 1), m)
 
 
 def _max_norm(x):
-    return jnp.sqrt(jnp.max(jnp.sum(x * x, -1)))
+    return jnp.sqrt(jnp.max(jnp.sum(x * x, 0)))
 
 
 def _dp45(rhs, m, t, h, k1):
@@ -282,9 +291,9 @@ def run(
     """Integrate LLG for ``steps`` steps in one compiled loop.
 
     :param field: ``field(m)`` from :func:`make_field`.
-    :param h_ext: traceable ``h_ext(t)`` (A/m), broadcastable to ``m``.
+    :param h_ext: traceable ``h_ext(t)`` (A/m), a 3-vector or an array broadcastable to ``m``.
     :param extra: torque term ``extra(m, t, alpha, pref)`` (e.g. :func:`sot`).
-    :param alpha: damping, a number or an array broadcastable to ``m`` (per layer).
+    :param alpha: damping, a number or an array broadcastable to ``m`` (e.g. per layer).
     :param sigma: thermal field std (A/m, see :func:`thermal_sigma`), a number or an
         array broadcastable to ``m``; Heun only.
     :param noise: field noise sources ``(state0, step)``, e.g. from
@@ -305,7 +314,7 @@ def run(
         raise ValueError("Use solver='heun' with thermal noise")
     m0 = jnp.asarray(m0)
     m0 = _normalize(m0)
-    mag = (jnp.linalg.norm(m0, axis=-1) > 0)[..., None]
+    mag = jnp.linalg.norm(m0, axis=0, keepdims=True) > 0
     n_mag = jnp.maximum(mag.sum(), 1)
     pref = gamma / (1 + alpha**2)
     key = jax.random.PRNGKey(0) if key is None else key
@@ -322,9 +331,9 @@ def run(
     def rhs(m, t, h_fixed):
         h = field(m) + h_fixed
         if h_ext is not None:
-            h = h + h_ext(t)
-        c = jnp.cross(m, h)
-        dm = -pref * (c + alpha * jnp.cross(m, c))
+            h = h + vec(jnp.asarray(h_ext(t)))
+        c = _cross(m, h)
+        dm = -pref * (c + alpha * _cross(m, c))
         if extra is not None:
             dm = dm + extra(m, t, alpha, pref)
         return dm.astype(m.dtype)  # keep float32 runs in float32
@@ -355,7 +364,7 @@ def run(
 
     def block(carry, j):
         m = carry[0]
-        avg = (m * mag).sum((0, 1, 2)) / n_mag if observe is None else observe(m)
+        avg = (m * mag).sum((1, 2, 3)) / n_mag if observe is None else observe(m)
         carry, _ = jax.lax.scan(step, carry, j * record_every + jnp.arange(record_every))
         return carry, avg
 
@@ -379,16 +388,16 @@ def relax(m0, field: Callable, ms: float, h_ext=0.0, torque_tol: float = 1e-3, t
     ``tol`` ~ 1e-6 for tight ``torque_tol``.
 
     :param field: ``field(m)`` from :func:`make_field`.
-    :param h_ext: constant external field (A/m), vector or ``n + (3,)`` array.
+    :param h_ext: constant external field (A/m), vector or ``(3,) + n`` array.
     :return: dict with ``m``, ``converged``, ``steps`` (accepted), ``rejected``,
         ``max_torque`` (A/m) and ``pseudo_time``.
     """
     m0 = _normalize(jnp.asarray(m0))
-    h_ext = jnp.asarray(h_ext, m0.dtype)
+    h_ext = vec(jnp.asarray(h_ext, m0.dtype))
 
     def rhs(m, t):
         h = field(m) + h_ext
-        return (-gamma * jnp.cross(m, jnp.cross(m, h))).astype(m.dtype)
+        return (-gamma * _cross(m, _cross(m, h))).astype(m.dtype)
 
     def cond(s):
         _, _, _, _, acc, _, torque = s

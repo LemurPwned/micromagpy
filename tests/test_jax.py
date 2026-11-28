@@ -16,8 +16,8 @@ MS, A, K = 8e5, 1.3e-11, 3e5
 
 
 def _m(n, seed=0):
-    m = np.random.default_rng(seed).normal(size=n + (3,))
-    return m / np.linalg.norm(m, axis=-1, keepdims=True)
+    m = np.random.default_rng(seed).normal(size=(3,) + n)
+    return m / np.linalg.norm(m, axis=0, keepdims=True)
 
 
 @pytest.mark.parametrize("D", [0.0, 2e-3])
@@ -25,7 +25,7 @@ def _m(n, seed=0):
 def test_field_matches_numba(n, D):
     m = _m(n)
     if n[0] > 3 and n[1] > 2:
-        m[0, 0] = m[3, 2] = 0.0  # empty cells: DMI bonds to them are missing
+        m[:, 0, 0] = m[:, 3, 2] = 0.0  # empty cells: DMI bonds to them are missing
     ref = h_eff(A, MS, K, (0.3, 0, 1), m, None, compute_demag_tensor(n, DX), n, DX, D=D)
     got = np.asarray(mj.make_field(n, DX, MS, A, K, (0.3, 0, 1), D=D)(m))
     np.testing.assert_allclose(got, ref, rtol=1e-9, atol=1e-9 * MS)
@@ -52,11 +52,12 @@ def test_thermal_sigma_and_vmap():
     th = ThermalField(n, DX, MS, 0.01, 300.0, dt)
     assert mj.thermal_sigma(DX, MS, 0.01, 300.0, dt) == pytest.approx(th.sigma())
     field = mj.make_field(n, DX, MS, A, K)
-    m0 = np.tile([0.0, 0.0, 1.0], n + (1,))
+    m0 = np.zeros((3,) + n)
+    m0[2] = 1.0
     run = jax.jit(jax.vmap(lambda key: mj.run(m0, field, 0.01, dt, 50, sigma=th.sigma(), key=key)["m"]))
     ms = np.asarray(run(jax.random.split(jax.random.PRNGKey(0), 3)))
-    assert ms.shape == (3,) + n + (3,)
-    np.testing.assert_allclose(np.linalg.norm(ms, axis=-1), 1.0, atol=1e-12)
+    assert ms.shape == (3, 3) + n
+    np.testing.assert_allclose(np.linalg.norm(ms, axis=1), 1.0, atol=1e-12)
     assert not np.allclose(ms[0], ms[1])  # independent noise per batch member
 
 
@@ -64,7 +65,7 @@ def test_float32_with_time_dependent_drive():
     jnp = jax.numpy
     n = (4, 4, 1)
     field = mj.make_field(n, DX, MS, A, K, dtype=jnp.float32)
-    m0 = jnp.zeros(n + (3,), jnp.float32).at[..., 2].set(1.0)
+    m0 = jnp.zeros((3,) + n, jnp.float32).at[2].set(1.0)
     out = mj.run(m0, field, 0.05, 1e-13, 20, h_ext=lambda t: jnp.array([1e4, 0, 0]) * jnp.sin(1e10 * t),
                  extra=mj.sot(lambda t: 1e3 * t / 1e-12, 2e3, (0, 1, 0)), solver="rk4")
     assert out["m"].dtype == jnp.float32
@@ -103,7 +104,7 @@ def test_relax_matches_numba():
 
     n = (10, 8, 1)
     m0 = _m(n, 4)
-    m0[0, 0] = 0.0  # an empty cell
+    m0[:, 0, 0] = 0.0  # an empty cell
     h = (2e4, 0, 1e4)
     ref = relax(m0, DX, MS, A=A, K=K, h_ext=h, torque_tol=1e-4, tol=1e-6, D=1e-3)
     got = mj.relax(m0, mj.make_field(n, DX, MS, A, K, D=1e-3), MS, h_ext=h, torque_tol=1e-4, tol=1e-6)
@@ -115,7 +116,7 @@ def test_relax_matches_numba():
 def test_run_noise_source_is_a_held_field():
     n, dt = (6, 5, 1), 1e-13
     m0 = _m(n, 5)
-    H = np.random.default_rng(1).normal(size=n + (3,)) * 3e4
+    H = np.random.default_rng(1).normal(size=(3,) + n) * 3e4
     field = mj.make_field(n, DX, MS, A, K)
     const = (jax.numpy.zeros(()), lambda st, key: (st, jax.numpy.asarray(H)))
     for solver in ("heun", "rk4"):
@@ -134,6 +135,7 @@ def test_coloured_noise_matches_numpy_source():
     state, step = mj.coloured_noise(src)
     keys = jax.random.split(jax.random.PRNGKey(0), 20000)
     h = np.asarray(jax.jit(lambda s: jax.lax.scan(step, s, keys)[1])(state))
+    h = np.moveaxis(h, 1, -1)  # (steps,) + n + (3,)
     assert np.all(h[:, 0, 0] == 0)
     for r in range(1, 6):  # one vector per grain, rms = amplitude per component
         cells = h[:, labels == r]

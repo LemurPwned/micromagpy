@@ -66,7 +66,7 @@ def main():
         res = mj.run(m, field, damping, dt, steps, h_ext=lambda t: h_dc + pulse * (t < pulse_dur), solver="rk45", tol=1e-5)
         return res["m"], (res["m_avg"], res["rk45_steps"])
 
-    m0 = jnp.zeros(n + (3,)).at[..., 2].set(1.0)
+    m0 = jnp.zeros((3,) + n).at[2].set(1.0)
     scan = jax.jit(lambda m, H: jax.lax.scan(point, m, H)[1])
     info = dict(mesh=list(n), fields=args.fields, samples_per_field=steps, solver="jax relax + rk45",
                 backend=f"jax float64 on {jax.devices()[0].device_kind}")

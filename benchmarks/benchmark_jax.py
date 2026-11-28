@@ -30,8 +30,8 @@ BATCH, BATCH_N, BATCH_STEPS = 64, (16, 16, 1), 2000  # e.g. a 64-point field swe
 
 
 def m0(n):
-    m = np.random.default_rng(0).normal(size=n + (3,))
-    return m / np.linalg.norm(m, axis=-1, keepdims=True)
+    m = np.random.default_rng(0).normal(size=(3,) + n)
+    return m / np.linalg.norm(m, axis=0, keepdims=True)
 
 
 def timeit(fn, budget=2.0, warm=True):

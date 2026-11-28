@@ -26,7 +26,7 @@ def simulation():
     mask2 = circular_mask(x1, y1, r2, grid)
     # we init to perpendicular anisotropy in both junctions
     m = (mask1 | mask2).astype(DTYPE) * 1.0
-    m_pad[: n[0], : n[1], : n[2], :] = m
+    m_pad[:, : n[0], : n[1], : n[2]] = m
     demag_start = time.time()
     f_n_demag = compute_demag_tensor(n=n, dx=dx)
     demag_end = time.time()
@@ -35,7 +35,7 @@ def simulation():
     h_demag = compute_hdemag(m_pad=m_pad, f_n_demag=f_n_demag, n=n, axes=axes)
     hdemag_time = time.time()
     print(f"Field computed in {hdemag_time-demag_end:.2f}")
-    hmag = np.linalg.norm(h_demag.squeeze(), axis=2)
+    hmag = np.linalg.norm(h_demag[..., 0], axis=0)
     with plt.style.context(["science", "nature"]):
         fig, ax = plt.subplots(dpi=300)
         ax.pcolormesh(

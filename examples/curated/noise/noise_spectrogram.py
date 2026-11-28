@@ -55,7 +55,7 @@ def main():
     sources = [ColouredNoiseField(n, args.onef, 1.0, dt, regions=grains, generator_kwargs=band, seed=rng) for _ in Hscan]
     onef_step = mj.coloured_noise(sources[0])[1]
     onef_state = jnp.stack([mj.coloured_noise(src)[0] for src in sources])
-    m0 = jnp.zeros(n + (3,)).at[..., 2].set(1.0)
+    m0 = jnp.zeros((3,) + n).at[2].set(1.0)
 
     def one(H, state0, key):
         h = jnp.array([0.0, 0.0, 1.0]) * H

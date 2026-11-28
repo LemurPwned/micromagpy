@@ -30,8 +30,8 @@ SIGMA = mj.thermal_sigma(dx, ms, damping, 100.0, dt)
 
 def run(seed: int):
     rng = np.random.default_rng(seed)  # grains and the initial OU state
-    m = np.zeros(n + (3,))
-    m[..., 0] = 1.0  # start in-plane, like the cmtj demo
+    m = np.zeros((3,) + n)
+    m[0] = 1.0  # start in-plane, like the cmtj demo
     onef = mj.coloured_noise(ColouredNoiseField(n, 5e3, 1.0, dt, regions=voronoi_grains(n, 8, seed=rng), seed=rng))
     res = mj.run(m, FIELD, damping, dt, steps, sigma=SIGMA, noise=[onef], key=jax.random.PRNGKey(seed))
     res = {k: np.asarray(v) for k, v in res.items()}

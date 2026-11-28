@@ -81,8 +81,8 @@ def test_thermal_field_amplitude_and_mask():
     expected = np.sqrt(2 * 0.1 * BOLTZMANN * 300 / (GAMMA * MU0 * 8e5 * np.prod(dx) * 1e-13))
     assert th.sigma() == pytest.approx(expected)
     h = np.concatenate([th() for _ in range(50)])
-    assert np.all(h[5:10] == 0)
-    sel = np.concatenate([th()[:5] for _ in range(50)])
+    assert np.all(h[:, 5:10] == 0)
+    sel = np.concatenate([th()[:, :5] for _ in range(50)])
     assert sel.std() == pytest.approx(expected, rel=0.05)
 
 
@@ -90,8 +90,8 @@ def test_thermal_equilibrium_matches_langevin():
     # non-interacting cells in a field: <m_z> = L(xi) = coth(xi) - 1/xi
     n, dx, ms, T, xi = (12, 12, 1), (5e-9,) * 3, 8e5, 300.0, 3.0
     H = xi * BOLTZMANN * T / (MU0 * ms * np.prod(dx))
-    m = np.zeros(n + (3,))
-    m[..., 2] = 1
+    m = np.zeros((3,) + n)
+    m[2] = 1
     th = ThermalField(n, dx, ms, 0.5, T, 1e-13, seed=1)
     r = simulate(m, dx, ms, 0.0, 0.5, 1e-13, 8000, h_ext=(0, 0, H), demag=False, noise=[th], record_every=10)
     mz = r["m_avg"][200:, 2].mean()
@@ -103,7 +103,7 @@ def test_region_noise_structure():
     labels = voronoi_grains(n, 6, seed=0)
     labels[0, 0, 0] = 0
     field = ColouredNoiseField(n, 100.0, 1.0, DT, regions=labels, seed=0)
-    h = field.tick()
+    h = np.moveaxis(field.tick(), 0, -1)
     np.testing.assert_array_equal(h[0, 0, 0], 0.0)
     for r in range(1, 7):
         sel = h[labels == r]
@@ -122,13 +122,13 @@ def test_region_noise_volume_scaling_and_masks():
     ratio = field._amp[2, 0] / field._amp[1, 0]
     assert ratio == pytest.approx(np.sqrt(256 / 4))
     h = field.tick()
-    assert np.all(h[..., :2] == 0)
+    assert np.all(h[:2] == 0)
 
 
 def test_correlated_cell_noise():
     n, dx, length = (64, 64, 1), (1e-9, 1e-9, 1e-9), 4e-9
     field = ColouredNoiseField(n, 1.0, 1.0, DT, correlation_length=length, dx=dx, axis=(1, 0, 0), seed=0)
-    x = np.stack([field.tick()[..., 0, 0] for _ in range(20)])
+    x = np.stack([field.tick()[0, ..., 0] for _ in range(20)])
     assert x.std() == pytest.approx(1.0, rel=0.15)
     c4 = np.mean(x * np.roll(x, 4, axis=1)) / np.mean(x * x)
     c0 = np.mean(x * np.roll(x, 16, axis=1)) / np.mean(x * x)
@@ -139,18 +139,18 @@ def test_correlated_cell_noise():
 def test_anisotropy_noise_field_direction():
     n = (4, 4, 1)
     rng = np.random.default_rng(0)
-    m = rng.normal(size=n + (3,))
-    m /= np.linalg.norm(m, axis=-1, keepdims=True)
+    m = rng.normal(size=(3,) + n)
+    m /= np.linalg.norm(m, axis=0, keepdims=True)
     an = AnisotropyNoise(n, 8e5, 1e3, (0, 0, 1), 1.0, DT, seed=0)
     h = an.sample(m=m)
-    np.testing.assert_array_equal(h[..., :2], 0.0)
-    np.testing.assert_allclose(h[..., 2], 2 * an.delta_k() / (MU0 * 8e5) * m[..., 2])
+    np.testing.assert_array_equal(h[:2], 0.0)
+    np.testing.assert_allclose(h[2], 2 * an.delta_k() / (MU0 * 8e5) * m[2])
 
 
 def test_heun_converges_to_euler_without_noise():
     rng = np.random.default_rng(0)
-    m = rng.normal(size=(4, 4, 1, 3))
-    m /= np.linalg.norm(m, axis=-1, keepdims=True)
+    m = rng.normal(size=(3, 4, 4, 1))
+    m /= np.linalg.norm(m, axis=0, keepdims=True)
     h = np.array([0, 0, 1e5])
     mh, me = m.copy(), m.copy()
     for _ in range(200):
@@ -161,8 +161,8 @@ def test_heun_converges_to_euler_without_noise():
 
 def test_simulate_with_coloured_noise_runs_and_is_finite():
     n, dx = (8, 8, 1), (5e-9, 5e-9, 3e-9)
-    m = np.zeros(n + (3,))
-    m[..., 2] = 1
+    m = np.zeros((3,) + n)
+    m[2] = 1
     noise = [
         ColouredNoiseField(n, 1e3, 1.0, 1e-13, regions=voronoi_grains(n, 4, seed=1), seed=0),
         AnisotropyNoise(n, 8e5, 1e3, (0, 0, 1), 1.0, 1e-13, seed=1),
@@ -170,14 +170,14 @@ def test_simulate_with_coloured_noise_runs_and_is_finite():
     ]
     r = simulate(m, dx, 8e5, 1.3e-11, 0.1, 1e-13, 50, K=5e5, noise=noise)
     assert np.all(np.isfinite(r["m"]))
-    np.testing.assert_allclose(np.linalg.norm(r["m"], axis=-1), 1.0)
+    np.testing.assert_allclose(np.linalg.norm(r["m"], axis=0), 1.0)
 
 
 def test_rk4_is_stable_where_euler_blows_up():
     # 4 nm cells, low damping: Euler amplifies exchange spin waves, RK4 does not
     n, dx, ms = (8, 8, 1), (4e-9, 4e-9, 1e-9), 8.2e5
-    m = np.zeros(n + (3,))
-    m[..., 2] = 1.0
+    m = np.zeros((3,) + n)
+    m[2] = 1.0
     tilt = np.deg2rad(1.0)
     h = 7e5 * np.array([np.sin(tilt), 0, np.cos(tilt)])
     kw = dict(K=489e3, h_ext=h, demag=True, record_every=100)
@@ -191,7 +191,7 @@ def test_rk4_is_stable_where_euler_blows_up():
 
 def test_rk4_rejects_thermal_noise():
     n, dx = (2, 2, 1), (5e-9,) * 3
-    m = np.zeros(n + (3,))
-    m[..., 2] = 1
+    m = np.zeros((3,) + n)
+    m[2] = 1
     with pytest.raises(ValueError):
         simulate(m, dx, 8e5, 0, 0.1, 1e-13, 1, noise=[ThermalField(n, dx, 8e5, 0.1, 300, 1e-13)], solver="rk4")

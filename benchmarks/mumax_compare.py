@@ -75,11 +75,11 @@ class Mumax:
         return np.loadtxt(os.path.join(WORK, name + ".out", "table.txt"))
 
     def ovf(self, name, field):
-        """Load an OVF as an (nx, ny, nz, 3) array."""
+        """Load an OVF as a (3, nx, ny, nz) array."""
         subprocess.run(["docker", "exec", self.name, "mumax3-convert", "-numpy", f"{name}.out/{field}.ovf"],
                        check=True, capture_output=True)
         a = np.load(os.path.join(WORK, name + ".out", field + ".npy"))  # (3, nz, ny, nx)
-        return np.transpose(a, (3, 2, 1, 0))
+        return np.transpose(a, (0, 3, 2, 1))
 
     def close(self):
         subprocess.run(["docker", "rm", "-f", self.name], capture_output=True)
@@ -129,8 +129,7 @@ def sp4(mx):
     s_mumax = mx.ovf("sp4_relax", "s_state")
 
     field = mj.make_field(n, dx, PY["ms"], PY["A"])
-    m0 = np.zeros(n + (3,))
-    m0[...] = (1, 0.1, 0)
+    m0 = np.broadcast_to(np.reshape([1, 0.1, 0], (3, 1, 1, 1)), (3,) + n)
     relax = jax.jit(lambda m: py_relax(field, m))
     _, py_relax_first = timed(lambda: relax(m0))
     s_py, py_relax_t = timed(lambda: relax(m0))
@@ -155,7 +154,7 @@ def fmr(mx):
     tab = mx.table("fmr_run")
 
     field = mj.make_field(n, dx, PY["ms"], PY["A"])
-    m0 = np.broadcast_to(np.array([1, 0.715, 0]), n + (3,))
+    m0 = np.broadcast_to(np.reshape([1, 0.715, 0], (3, 1, 1, 1)), (3,) + n)
     relax = jax.jit(lambda m: py_relax(field, m, jnp.asarray(FMR["h0"])))
     _, _ = timed(lambda: relax(m0))
     g, py_relax_t = timed(lambda: relax(m0))
@@ -177,7 +176,7 @@ def scan(mx):
         for dtype, key in ((jnp.float64, "micromagpy float64"), (jnp.float32, "micromagpy float32")):
             field = mj.make_field(n, dx, PY["ms"], PY["A"], dtype=dtype)
             run = jax.jit(lambda m: mj.run(m, field, 0.02, dt, steps, solver="rk4", record_every=steps)["m"])
-            m0 = jnp.broadcast_to(jnp.asarray([1, 0.1, 0], dtype), n + (3,))
+            m0 = jnp.broadcast_to(jnp.asarray([1, 0.1, 0], dtype).reshape(3, 1, 1, 1), (3,) + n)
             timed(lambda: run(m0))
             _, t = timed(lambda: run(m0))
             rows[key].append(t / steps * 1e3)

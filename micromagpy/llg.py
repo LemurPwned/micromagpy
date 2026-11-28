@@ -8,14 +8,14 @@ from math import sqrt
 
 import numpy as np
 
-from .config import DTYPE, GAMMA
+from .config import DTYPE, GAMMA, vec
 from .fields import h_eff
 
 
 def _ll_rhs(m, h, pref, alpha, out):
     """out = -pref (m x h) - alpha pref m x (m x h)."""
-    c = np.cross(m, h)
-    out[...] = -pref * (c + alpha * np.cross(m, c))
+    c = np.cross(m, h, axis=0)
+    out[...] = -pref * (c + alpha * np.cross(m, c, axis=0))
 
 
 def _llg_torque_euler(m, h, pref, alpha, hfl, hdl, p, dt, out):
@@ -24,13 +24,13 @@ def _llg_torque_euler(m, h, pref, alpha, hfl, hdl, p, dt, out):
     ``hfl`` / ``hdl`` here are the combined coefficients ``a_fl`` / ``a_dl``
     (see :mod:`micromagpy.torques`). Cells with ``|m| == 0`` are left untouched.
     """
-    c, q = np.cross(m, h), np.cross(m, np.broadcast_to(p, m.shape))
-    out[...] = m + dt * (-pref * (c + alpha * np.cross(m, c)) - pref * (hfl * q + hdl * np.cross(m, q)))
+    c, q = np.cross(m, h, axis=0), np.cross(m, np.broadcast_to(vec(p), m.shape), axis=0)
+    out[...] = m + dt * (-pref * (c + alpha * np.cross(m, c, axis=0)) - pref * (hfl * q + hdl * np.cross(m, q, axis=0)))
     _normalize(out)
 
 
 def _normalize(m):
-    norm = np.linalg.norm(m, axis=-1, keepdims=True)
+    norm = np.linalg.norm(m, axis=0, keepdims=True)
     np.divide(m, norm, out=m, where=norm > 0)
 
 
@@ -38,7 +38,7 @@ _ZERO3 = np.zeros(3, dtype=DTYPE)
 
 
 def _as_field(h, shape):
-    h = np.asarray(h, dtype=DTYPE)
+    h = vec(np.asarray(h, dtype=DTYPE))
     if h.shape != shape:
         h = np.broadcast_to(h, shape)
     return np.ascontiguousarray(h)
@@ -140,7 +140,7 @@ def stochastic_heun(
     def total(mm):
         h = field_fn(mm)
         if h_fixed is not None and not (np.isscalar(h_fixed) and h_fixed == 0):
-            h = h + h_fixed
+            h = h + vec(np.asarray(h_fixed, dtype=DTYPE))
         return _as_field(h, m.shape)
 
     k1 = np.empty_like(m)
@@ -193,7 +193,7 @@ def llg(
         A=A, ms=ms, m=m, m_pad=m_pad, f_n_demag=f_n_demag, n=n, dx=dx, K=K, kaxis=kaxis
     )
     if not (np.isscalar(h_zee) and h_zee == 0.0):
-        h += h_zee
+        h += vec(np.asarray(h_zee, dtype=DTYPE))
     return pure_llg(alpha=alpha, gamma=GAMMA, m=m, dt=dt, h=h)
 
 
@@ -218,7 +218,7 @@ def llg_torque(
         A=A, ms=ms, K=K, kaxis=kaxis, m=m, m_pad=m_pad, f_n_demag=f_n_demag, n=n, dx=dx
     )
     if not (np.isscalar(h_zee) and h_zee == 0.0):
-        h += h_zee
+        h += vec(np.asarray(h_zee, dtype=DTYPE))
     return pure_llg_torque(
         alpha=alpha, gamma=GAMMA, m=m, dt=dt, h=h, Hfl=Hfl, Hdl=Hdl, p=p
     )

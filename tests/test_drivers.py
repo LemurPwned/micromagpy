@@ -32,8 +32,8 @@ def test_step_pulse_sine():
 
 
 def test_drivers_in_torques_and_thermal_field():
-    m = np.zeros((2, 1, 1, 3))
-    m[..., 0] = 1.0
+    m = np.zeros((3, 2, 1, 1))
+    m[0] = 1.0
     sot = SOT(Hdl=drivers.pulse(1e3, 0.0, 1.0), p=(0, 1, 0))
     assert np.any(sot.rhs(m, 0.5, 0.0, 2.2e5) != 0)
     np.testing.assert_array_equal(sot.rhs(m, 2.0, 0.0, 2.2e5), 0.0)

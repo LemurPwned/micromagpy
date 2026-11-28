@@ -78,9 +78,9 @@ from micromagpy.simulation import simulate
 n, dx = (100, 25, 1), (5e-9, 5e-9, 3e-9)  # cells, cell size (m)
 ms, A = 8e5, 1.3e-11                       # Ms (A/m), exchange stiffness (J/m)
 
-m = np.zeros(n + (3,))                     # starting guess for the s-state
-m[1:-1, :, :, 0] = 1.0
-m[(-1, 0), :, :, 1] = 1.0
+m = np.zeros((3,) + n)                     # starting guess for the s-state
+m[0, 1:-1] = 1.0
+m[1, [-1, 0]] = 1.0
 
 demag = compute_demag_tensor(n, dx)        # computed once, reused by both calls
 s_state = relax(m, dx, ms, A=A, demag=demag)["m"]
@@ -97,9 +97,13 @@ and the final magnetisation `m`. A full SP4 script with plots is in
 
 ## Features
 
-All fields are in A/m. The magnetisation is an array of shape `n + (3,)`
-(`n = (nx, ny, nz)`) holding unit vectors; cells with `|m| = 0` are
-non-magnetic and are left out of averages.
+All fields are in A/m. The magnetisation is an array of shape `(3,) + n`
+(`n = (nx, ny, nz)`, components first: `m[0]` is `m_x` on the whole mesh)
+holding unit vectors; cells with `|m| = 0` are non-magnetic and are left out
+of averages. 3-vectors (fields, axes, polarisations) broadcast over the mesh;
+`micromagpy.config.vec(v)` reshapes one to `(3, 1, 1, 1)` for your own
+arithmetic. Components first keeps every component contiguous, which the
+FFT and the GPU need (about 10% faster per step than components last on a GB10).
 
 ### Mesh and shapes
 
@@ -109,12 +113,12 @@ from micromagpy.shapes import circular_mask, elliptical_mask, init_m, span_grid
 
 n, dx = (32, 32, 1), (4e-9, 4e-9, 2e-9)
 m, _ = init_m(n)                       # SP4-like starting state
-grid = span_grid(n)                    # index grid of shape (4,) + n + (3,)
-disk = circular_mask(16, 16, 15, grid) # boolean mask of shape n + (3,), radius in cells
+grid = span_grid(n)                    # index grid of shape (4, 3) + n
+disk = circular_mask(16, 16, 15, grid) # boolean mask of shape (3,) + n, radius in cells
 ellipse = elliptical_mask(16, 16, 15, 8, grid)
 
-m = np.zeros(n + (3,))
-m[..., 2] = 1.0
+m = np.zeros((3,) + n)
+m[2] = 1.0
 m = np.where(disk, m, 0.0)             # a disk; cells outside it are empty
 ```
 
@@ -134,8 +138,8 @@ from micromagpy.demag import compute_demag_tensor, compute_trivial_tensor
 from micromagpy.fields import compute_hdemag
 
 n, dx, ms = (32, 8, 1), (5e-9, 5e-9, 3e-9), 8e5
-m = np.zeros(n + (3,))
-m[..., 0] = 1.0
+m = np.zeros((3,) + n)
+m[0] = 1.0
 f_n = compute_demag_tensor(n, dx)      # pass as demag=f_n to simulate/relax/energies
 h_d = ms * compute_hdemag(m, f_n, n)   # compute_hdemag returns H_d in units of Ms
 no_demag = compute_trivial_tensor(n)   # or demag=False
@@ -145,7 +149,7 @@ no_demag = compute_trivial_tensor(n)   # or demag=False
 
 Exchange is `2A/(mu0 Ms) ∇²m` with Neumann boundaries. Uniaxial anisotropy
 is `2K/(mu0 Ms) (m·u) u`; `K` can be a scalar or an array of shape `n`, and
-the axis `kaxis` a vector or an array of shape `n + (3,)`. This allows grains
+the axis `kaxis` a vector or an array of shape `(3,) + n`. This allows grains
 or domains with their own anisotropy.
 
 ```python
@@ -156,8 +160,8 @@ from micromagpy.noise import voronoi_grains
 
 n, dx, ms, A = (32, 32, 1), (4e-9, 4e-9, 2e-9), 8e5, 1.3e-11
 rng = np.random.default_rng(0)
-m = rng.normal(size=n + (3,))
-m /= np.linalg.norm(m, axis=-1, keepdims=True)
+m = rng.normal(size=(3,) + n)
+m /= np.linalg.norm(m, axis=0, keepdims=True)
 
 h_ex = compute_hex(A, ms, m, dx)
 h_k = compute_anisotropy_field(ms, 5e5, m, (0, 0, 1))
@@ -166,12 +170,12 @@ h_k = compute_anisotropy_field(ms, 5e5, m, (0, 0, 1))
 grains = voronoi_grains(n, 20, seed=0)             # labels 1..20, shape n
 axes = rng.normal(size=(21, 3))
 K = rng.normal(5e5, 5e4, size=21)[grains]          # shape n
-kaxis = axes[grains]                               # shape n + (3,)
+kaxis = np.moveaxis(axes[grains], -1, 0)          # shape (3,) + n
 h = h_eff(A, ms, K, kaxis, m, None, compute_demag_tensor(n, dx), n, dx)  # demag + exchange + anisotropy
 ```
 
 The Zeeman field goes to `simulate`, `relax` and `energies` as `h_ext`. It can
-be a 3-vector, an array of shape `n + (3,)` or, for `simulate`, a callable
+be a 3-vector, an array of shape `(3,) + n` or, for `simulate`, a callable
 `h_ext(t)`:
 
 ```python
@@ -218,8 +222,8 @@ import numpy as np
 from micromagpy.simulation import simulate
 
 n, dx = (8, 8, 1), (4e-9, 4e-9, 1e-9)
-m = np.zeros(n + (3,))
-m[..., 2] = 1.0
+m = np.zeros((3,) + n)
+m[2] = 1.0
 res = simulate(m, dx, 8.2e5, 1.3e-11, 0.01, 1e-12, 200, K=4.89e5, kaxis=(0, 0, 1),
                h_ext=(1e4, 0, 7e5), solver="rk45", tol=1e-5,
                callback=lambda i, t, mm: None, record_every=10)
@@ -242,9 +246,9 @@ import numpy as np
 from micromagpy.energy import energies, relax
 
 n, dx, ms, A = (40, 10, 1), (5e-9, 5e-9, 3e-9), 8e5, 1.3e-11
-m = np.zeros(n + (3,))
-m[1:-1, :, :, 0] = 1.0
-m[(-1, 0), :, :, 1] = 1.0
+m = np.zeros((3,) + n)
+m[0, 1:-1] = 1.0
+m[1, [-1, 0]] = 1.0
 r = relax(m, dx, ms, A=A, torque_tol=1e-3, energy_every=10)
 print(r["converged"], r["steps"], r["energies"]["total"])
 e = energies(r["m"], dx, ms, A=A, h_ext=(1e3, 0, 0))   # dict: exchange, demag, anisotropy, zeeman, total
@@ -262,8 +266,8 @@ from micromagpy.noise import ThermalField
 from micromagpy.simulation import simulate
 
 n, dx, ms, alpha, dt = (16, 16, 1), (4e-9, 4e-9, 2e-9), 8e5, 0.02, 5e-14
-m = np.zeros(n + (3,))
-m[..., 2] = 1.0
+m = np.zeros((3,) + n)
+m[2] = 1.0
 thermal = ThermalField(n, dx, ms, alpha, temperature=300.0, dt=dt, seed=1)
 res = simulate(m, dx, ms, 1.3e-11, alpha, dt, 200, K=6e5, noise=[thermal], solver="heun")
 ```
@@ -313,8 +317,8 @@ from micromagpy.noise import (AnisotropyNoise, ColouredNoiseField, ThermalField,
 from micromagpy.simulation import simulate
 
 n, dx, ms, alpha, dt = (32, 32, 1), (4e-9, 4e-9, 2e-9), 8e5, 0.02, 5e-14
-m = np.zeros(n + (3,))
-m[..., 2] = 1.0
+m = np.zeros((3,) + n)
+m[2] = 1.0
 grains = voronoi_grains(n, 30, seed=0)
 noise = [
     ColouredNoiseField(n, 2e3, alpha=1.0, dt=dt, regions=grains, volume_scaling=True, seed=1),
@@ -368,8 +372,8 @@ from micromagpy.simulation import simulate
 from micromagpy.torques import SOT, STT
 
 n, dx, ms, alpha = (16, 16, 1), (4e-9, 4e-9, 1e-9), 8e5, 0.05
-m = np.zeros(n + (3,))
-m[..., 2] = 1.0
+m = np.zeros((3,) + n)
+m[2] = 1.0
 sot = SOT(Hfl=0.0, Hdl=drivers.pulse(2e4, start=0.0, width=0.5e-9), p=(0, 1, 0))  # A/m
 stt = STT(j=-5e10, p=(0, 0, 1), thickness=1e-9, ms=ms, polarisation=0.6, spacer_lambda=1.0)
 res = simulate(m, dx, ms, 1.3e-11, alpha, 1e-12, 100, K=8e5, h_ext=(2e4, 0, 0),
@@ -386,7 +390,7 @@ pillar = Ellipse(64e-9, 64e-9)                       # or Bar(lx, ly); centred, 
 saf = Stack([Layer(pillar, 1.0e-9, ms=8e5, A=1.5e-11, K=9e5),
              Spacer(0.8e-9, J1=-1e-3, J2=0.0),         # IEC, J/m^2 (cmtj convention)
              Layer(pillar, 1.2e-9, ms=9e5, A=1.5e-11, K=8e5)], cell=(4e-9, 4e-9))
-m = saf.relax(saf.uniform([(0, 0, 1), (0, 0, -1)]), h_ext=(0, 0, 5e4))["m"]   # (layers, nx, ny, 3)
+m = saf.relax(saf.uniform([(0, 0, 1), (0, 0, -1)]), h_ext=(0, 0, 5e4))["m"]   # (3, layers, nx, ny)
 out = saf.run(m, dt=1e-12, steps=5000, h_ext=lambda t: jnp.array([1e4, 0, 5e4]), solver="rk45")
 out["m_avg"]                                          # (records, layers, 3)
 ```
@@ -476,7 +480,7 @@ number of accepted steps.
 ```python
 # hysteresis sweep: relax at every field, starting from the previous state
 field = mj.make_field(n, dx, ms, A, K=Ku, kaxis=(1, 0, 0))
-point = lambda m, h: (lambda r: (r["m"], r["m"][..., 0].mean()))(
+point = lambda m, h: (lambda r: (r["m"], r["m"][0].mean()))(
     mj.relax(m, field, ms, h_ext=jnp.array([h, 0, 0]), torque_tol=1e-4, tol=1e-6))
 mx = jax.jit(lambda m0, H: jax.lax.scan(point, m0, H)[1])(m0, H_values)
 ```
@@ -525,13 +529,13 @@ with error 1e-5 per step on SP4 and FMR.
 
 | problem | mumax3 (f32) | micromagpy f64 | micromagpy f32 |
 | --- | --- | --- | --- |
-| SP4, 128x32x1: relax | 1.48 s | 0.67 s | |
-| SP4: 1 ns, field 1 | 1.00 s | 0.69 s | |
-| FMR standard problem, 24x24x2: 20 ns | 19.2 s | 12.0 s | |
-| RK4 step, 128x128x1 | 0.40 ms | 0.67 ms | 0.20 ms |
-| RK4 step, 512x512x1 | 1.9 ms | 11.8 ms | 3.0 ms |
-| RK4 step, 1024x1024x1 | 11.3 ms | 57 ms | 20 ms |
-| RK4 step, 2048x2048x1 | 76 ms | 235 ms | 87 ms |
+| SP4, 128x32x1: relax | 1.42 s | 0.65 s | |
+| SP4: 1 ns, field 1 | 0.98 s | 0.65 s | |
+| FMR standard problem, 24x24x2: 20 ns | 19.0 s | 11.5 s | |
+| RK4 step, 128x128x1 | 0.42 ms | 0.63 ms | 0.16 ms |
+| RK4 step, 512x512x1 | 1.9 ms | 10.4 ms | 2.8 ms |
+| RK4 step, 1024x1024x1 | 11.2 ms | 49 ms | 18 ms |
+| RK4 step, 2048x2048x1 | 76 ms | 200 ms | 79 ms |
 
 The SP4 traces agree to 0.006 in <m> and the FMR spectra peak in the same
 0.05 GHz bins. Large meshes are bound by memory traffic of the FFT

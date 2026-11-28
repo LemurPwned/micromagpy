@@ -26,7 +26,7 @@ These mirror the generators of `cmtj <https://github.com/LemurPwned/cmtj>`_
 
 Micromagnetic noise fields
 --------------------------
-All fields return arrays of shape ``n + (3,)`` in A/m:
+All fields return arrays of shape ``(3,) + n`` in A/m:
 
 * :class:`ThermalField` -- Brown's white thermal field,
   ``sigma = sqrt(2 alpha kB T / (gamma0 mu0 Ms V dt))`` per component.
@@ -359,14 +359,14 @@ def make_temporal_generator(
 def labels_from_masks(masks: Sequence[np.ndarray], n: tuple) -> np.ndarray:
     """Integer label array (0 = no region) from a list of boolean masks.
 
-    Masks may have shape ``n`` or ``n + (3,)`` (as produced by
+    Masks may have shape ``n`` or ``(3,) + n`` (as produced by
     :func:`micromagpy.shapes.circular_mask`). Later masks win on overlaps.
     """
     labels = np.zeros(n, dtype=np.int64)
     for i, mask in enumerate(masks, start=1):
         mask = np.asarray(mask, dtype=bool)
-        if mask.shape == tuple(n) + (3,):
-            mask = mask.any(axis=-1)
+        if mask.shape == (3,) + tuple(n):
+            mask = mask.any(axis=0)
         labels[mask.reshape(n)] = i
     return labels
 
@@ -386,8 +386,10 @@ def voronoi_grains(n: tuple, n_grains: int, seed: SeedLike = None, periodic: boo
 def gaussian_correlation_filter(n: tuple, dx: tuple, correlation_length: float):
     """Fourier filter that imposes a Gaussian spatial correlation ``exp(-r^2 / (2 l^2))``.
 
-    Returns ``(kernel_hat, axes)``; filtering is periodic over the mesh and the
-    kernel is normalised so that unit-variance white noise stays unit variance.
+    Returns ``(kernel_hat, axes)`` for fields of shape ``(ncomp,) + n``: ``kernel_hat``
+    has shape ``(1,) + n`` and ``axes`` are the array axes to transform. Filtering
+    is periodic over the mesh and the kernel is normalised so that unit-variance
+    white noise stays unit variance.
     """
     axes = tuple(i for i in range(3) if n[i] > 1)
     shape = [n[i] for i in axes]
@@ -400,7 +402,7 @@ def gaussian_correlation_filter(n: tuple, dx: tuple, correlation_length: float):
     full = [1, 1, 1]
     for a, s in zip(axes, shape):
         full[a] = s
-    return amp.reshape(full + [1]), axes
+    return amp.reshape([1] + full), tuple(a + 1 for a in axes)
 
 
 # ---------------------------------------------------------------------------
@@ -416,7 +418,7 @@ class ThermalField:
     Use it as a field that is constant during a step (Stratonovich / Heun).
 
     :param temperature: K, a callable ``T(t)`` or a :mod:`micromagpy.drivers` driver.
-    :param mask: optional boolean array of shape ``n`` (or ``n + (3,)``)
+    :param mask: optional boolean array of shape ``n`` (or ``(3,) + n``)
         selecting magnetic cells.
     """
 
@@ -432,9 +434,9 @@ class ThermalField:
         self.mask = None
         if mask is not None:
             mask = np.asarray(mask, dtype=bool)
-            if mask.shape == self.n + (3,):
-                mask = mask.any(axis=-1)
-            self.mask = mask.reshape(self.n + (1,)).astype(DTYPE)
+            if mask.shape == (3,) + self.n:
+                mask = mask.any(axis=0)
+            self.mask = mask.reshape((1,) + self.n).astype(DTYPE)
 
     def sigma(self, t: float = 0.0, dt: float | None = None) -> float:
         T = float(self.temperature(t))
@@ -442,7 +444,7 @@ class ThermalField:
         return sqrt(2 * self.alpha * BOLTZMANN * T / (self.gamma * MU0 * self.ms * self.volume * dt))
 
     def sample(self, t: float = 0.0, m: np.ndarray | None = None, dt: float | None = None) -> np.ndarray:
-        h = self.rng.standard_normal(self.n + (3,))
+        h = self.rng.standard_normal((3,) + self.n)
         h *= self.sigma(t, dt)
         if self.mask is not None:
             h *= self.mask
@@ -501,7 +503,7 @@ class ColouredNoiseField:
         self.axis = None
         if axis is not None:
             u = np.asarray(axis, dtype=DTYPE).reshape(3)
-            self.axis = u / np.linalg.norm(u)
+            self.axis = (u / np.linalg.norm(u)).reshape(3, 1, 1, 1)
 
         self.labels = None
         if regions is not None:
@@ -520,7 +522,7 @@ class ColouredNoiseField:
         else:
             if correlation_length is not None and dx is None:
                 raise ValueError("dx is required with correlation_length")
-            channel_shape = self.n + (ncomp,)
+            channel_shape = (ncomp,) + self.n
             self._amp = np.asarray(amplitude, dtype=DTYPE)
         self._filter = None
         if regions is None and correlation_length:
@@ -532,9 +534,9 @@ class ColouredNoiseField:
         self.mask = None
         if mask is not None:
             mask = np.asarray(mask, dtype=bool)
-            if mask.shape == self.n + (3,):
-                mask = mask.any(axis=-1)
-            self.mask = mask.reshape(self.n + (1,)).astype(DTYPE)
+            if mask.shape == (3,) + self.n:
+                mask = mask.any(axis=0)
+            self.mask = mask.reshape((1,) + self.n).astype(DTYPE)
         self._current = None
 
     def _tick_unit(self) -> np.ndarray:
@@ -546,7 +548,7 @@ class ColouredNoiseField:
         """Advance by one ``dt`` and return the field (A/m)."""
         x = self._tick_unit() * self._amp
         if self.labels is not None:
-            x = x[self.labels]  # (n..., ncomp)
+            x = np.moveaxis(x[self.labels], -1, 0)  # (ncomp,) + n
         elif self._filter is not None:
             kernel_hat, axes = self._filter
             if axes:
@@ -580,23 +582,23 @@ class AnisotropyNoise:
 
     def __init__(self, n, ms, dK_std, kaxis, alpha: float, dt: float, **kwargs):
         u = np.asarray(kaxis, dtype=DTYPE).reshape(3)
-        self.u = u / np.linalg.norm(u)
+        self.u = (u / np.linalg.norm(u)).reshape(3, 1, 1, 1)
         self.pref = 2.0 / (MU0 * float(ms))
         # scalar process stored along x of a ColouredNoiseField
         self._dK = ColouredNoiseField(n, dK_std, alpha, dt, axis=(1, 0, 0), **kwargs)
 
     def delta_k(self) -> np.ndarray:
         """Current dK(r) of shape n (J/m^3)."""
-        return self._dK.current[..., 0]
+        return self._dK.current[0]
 
     def tick(self) -> np.ndarray:
         """Advance dK by one time step and return it."""
-        return self._dK.tick()[..., 0]
+        return self._dK.tick()[0]
 
     def field(self, m: np.ndarray) -> np.ndarray:
         """Anisotropy field of the current dK for magnetisation ``m`` (A/m)."""
-        dK = self._dK.current[..., :1]
-        return self.pref * dK * (m @ self.u)[..., None] * self.u
+        dK = self._dK.current[:1]
+        return self.pref * dK * np.sum(m * self.u, 0) * self.u
 
     def sample(self, t: float = 0.0, m: np.ndarray | None = None, dt: float | None = None) -> np.ndarray:
         if m is None:

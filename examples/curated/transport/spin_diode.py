@@ -48,11 +48,11 @@ def main():
     freqs = np.array([float(f) for f in args.freqs.split(",")]) * 1e9
     steps = round(args.time / dt)
     field = mj.make_field(n, dx, ms, A, K=Ku, kaxis=(0, 0, 1), dtype=dtype)
-    m0 = jnp.zeros(n + (3,), dtype).at[..., 2].set(1.0)
+    m0 = jnp.zeros((3,) + n, dtype).at[2].set(1.0)
     theta = np.deg2rad(91)
 
     def observe(m):
-        return jnp.stack([(m[..., 0] ** 2).mean(), (m[..., 1] ** 2).mean(), (m[..., 0] * m[..., 1]).mean(), m[..., 2].mean()])
+        return jnp.stack([(m[0] ** 2).mean(), (m[1] ** 2).mean(), (m[0] * m[1]).mean(), m[2].mean()])
 
     def one(h, f, phi):
         hvec = h * jnp.array([jnp.sin(theta) * jnp.cos(phi), jnp.sin(theta) * jnp.sin(phi), jnp.cos(theta)], dtype)
