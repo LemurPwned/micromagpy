@@ -1,0 +1,14 @@
+{
+  "magnetoresistance": {
+    "backend": "jax float64 on cpu",
+    "mesh": [
+      32,
+      32,
+      1
+    ],
+    "points": 400,
+    "relax_steps_total": 111777,
+    "seconds": 70.91,
+    "solver": "jax relax"
+  }
+}

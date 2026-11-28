@@ -14,7 +14,9 @@ import numpy as np
 
 # pool workers (spawn) have no __main__.__file__; they only compute and never write figures
 _MAIN = getattr(sys.modules["__main__"], "__file__", None)
-FIG_DIR = os.path.join(os.path.dirname(os.path.abspath(_MAIN or ".")), "results")
+# outputs land next to the script (each example has its own folder); compare/ keeps them in results/
+_HERE = os.path.dirname(os.path.abspath(_MAIN or "."))
+FIG_DIR = os.path.join(_HERE, "results") if os.path.basename(_HERE) == "compare" else _HERE
 if _MAIN:
     os.makedirs(FIG_DIR, exist_ok=True)
 
@@ -61,9 +63,10 @@ CURATED = os.path.dirname(os.path.abspath(__file__))
 
 def load_micromag(topic: str, name: str):
     """Data saved by a micromagnetic example, e.g. ``load_micromag("switching", "p-bit")``."""
-    path = os.path.join(CURATED, topic, "results", f"{name}.npz")
+    script = name.replace("-", "_")
+    path = os.path.join(CURATED, topic, script, f"{name}.npz")
     if not os.path.exists(path):
-        raise SystemExit(f"{path} not found: run {topic}/{name.replace('-', '_')}.py first")
+        raise SystemExit(f"{path} not found: run {topic}/{script}/{script}.py first")
     return np.load(path)
 
 

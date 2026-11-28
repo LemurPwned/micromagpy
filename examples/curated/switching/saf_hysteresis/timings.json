@@ -1,0 +1,14 @@
+{
+  "saf_hysteresis": {
+    "backend": "jax float64 on cpu",
+    "mesh": [
+      2,
+      40,
+      40
+    ],
+    "points": 240,
+    "relax_steps_total": 172521,
+    "seconds": 1045.65,
+    "solver": "jax relax (stack, vmap)"
+  }
+}

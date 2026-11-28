@@ -13,7 +13,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dynamics"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dynamics", "_common"))
 from _common import fig_path, load_micromag, macro_stack, stack_demag_factors, timed  # noqa: E402
 from iec_coupling import F, H_AMP, H_BIAS, J1, make_stack  # noqa: E402
 

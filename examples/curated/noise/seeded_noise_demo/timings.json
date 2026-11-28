@@ -1,0 +1,13 @@
+{
+  "seeded_noise_demo": {
+    "backend": "jax float64 on cpu",
+    "mesh": [
+      16,
+      16,
+      1
+    ],
+    "seconds": 1.97,
+    "solver": "jax heun",
+    "steps": 15000
+  }
+}

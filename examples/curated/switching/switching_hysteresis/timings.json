@@ -1,0 +1,14 @@
+{
+  "switching_hysteresis": {
+    "backend": "jax float64 on cpu",
+    "mesh": [
+      10,
+      10,
+      1
+    ],
+    "points": 480,
+    "relax_steps_total": 45101,
+    "seconds": 3.95,
+    "solver": "jax relax (RK45 damping flow)"
+  }
+}

@@ -3,7 +3,7 @@
 The macrospin has the disk's volume, Ms, Ku and demag factors, and follows
 cmtj's ``switching-hysteresis.py`` protocol (10 ns of damped LLG at each of the
 480 fields). The micromagnetic loop is read from
-``switching/results/switching-hysteresis.npz``.
+``switching/switching_hysteresis/switching-hysteresis.npz``.
 """
 
 import os

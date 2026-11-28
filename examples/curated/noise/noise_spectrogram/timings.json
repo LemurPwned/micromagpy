@@ -1,0 +1,14 @@
+{
+  "noise_spectrogram": {
+    "backend": "jax float64 on cpu",
+    "fields": 11,
+    "mesh": [
+      16,
+      16,
+      1
+    ],
+    "seconds": 258.85,
+    "solver": "jax heun (vmap)",
+    "steps_per_field": 320000
+  }
+}

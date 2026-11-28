@@ -13,7 +13,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "switching"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "switching", "_common"))
 from _common import fig_path, load_micromag, macro_stack, pmap, timed  # noqa: E402
 from ahe_loops import SAMPLES, ahe, make_stack, polar, sample, tilt  # noqa: E402
 
