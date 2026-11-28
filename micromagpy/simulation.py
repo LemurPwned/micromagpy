@@ -6,7 +6,7 @@ from collections.abc import Callable, Sequence
 
 import numpy as np
 
-from .config import DTYPE, GAMMA
+from .config import DTYPE, GAMMA, vec
 from .demag import compute_demag_tensor, compute_trivial_tensor
 from .fields import h_eff
 from .llg import ll_operator, normalize, rk4, stochastic_heun
@@ -38,7 +38,7 @@ def simulate(
 ):
     """Integrate the (stochastic) LLG equation.
 
-    :param m: initial magnetisation ``n + (3,)``; cells with ``|m| = 0`` are
+    :param m: initial magnetisation ``(3,) + n``; cells with ``|m| = 0`` are
         treated as non-magnetic and ignored in averages.
     :param h_ext: external field (A/m): array, vector, callable ``h(t)`` or a
         :mod:`micromagpy.drivers` driver.
@@ -60,9 +60,13 @@ def simulate(
     :return: dict with ``t`` (s), ``m_avg`` (recorded averages) and ``m`` (final).
     """
     m = normalize(np.array(m, dtype=DTYPE))
-    h_ext = as_driver(h_ext)
-    n = m.shape[:3]
-    magnetic = np.linalg.norm(m, axis=-1) > 0
+    h_drv = as_driver(h_ext)
+
+    def h_ext(t):
+        return vec(h_drv(t))
+
+    n = m.shape[1:]
+    magnetic = np.linalg.norm(m, axis=0) > 0
     n_mag = max(int(magnetic.sum()), 1)
     if demag is True:
         f_n_demag = compute_demag_tensor(n, dx)
@@ -107,14 +111,14 @@ def simulate(
         t = i * dt
         if i % record_every == 0:
             times.append(t)
-            m_avg.append(m.sum(axis=(0, 1, 2)) / n_mag)
+            m_avg.append(m.sum(axis=(1, 2, 3)) / n_mag)
             if callback is not None:
                 callback(i, t, m)
         for src in m_dependent:
             src.tick()
         h_noise = 0.0
         for src in fixed_sources:
-            h_noise = h_noise + src(t)
+            h_noise = h_noise + vec(np.asarray(src(t), dtype=DTYPE))
         if solver in ("rk4", "rk45"):
             # external field evaluated at the RK stages, noise held over the step
             def total(mm, tt, h_noise=h_noise):

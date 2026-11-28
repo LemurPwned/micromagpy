@@ -37,12 +37,12 @@ _E = tuple(b5 - b4 for b5, b4 in zip(_B5, _B4))
 
 def _damping_rhs(m, h, gamma, out):
     """Precession-free flow ``-gamma m x (m x h)`` (steepest descent on the sphere)."""
-    out[...] = -gamma * np.cross(m, np.cross(m, h))
+    out[...] = -gamma * np.cross(m, np.cross(m, h, axis=0), axis=0)
 
 
 def _max_cell_norm(x):
     """max over cells of |x| (Euclidean norm of the 3-vector)."""
-    return float(np.sqrt(np.max(np.sum(x * x, -1))))
+    return float(np.sqrt(np.max(np.sum(x * x, 0))))
 
 
 def llg_rhs_factory(alpha: float, gamma: float, field_fn, extra_rhs=None):

@@ -8,7 +8,7 @@ Run a micromagnetic example first (it saves `results/<name>.npz`), then the comp
 
 ```bash
 pip install cmtj
-python examples/curated/switching/switching_hysteresis.py
+python examples/curated/switching/switching_hysteresis/switching_hysteresis.py
 python examples/curated/compare/switching_hysteresis.py   # -> compare/results/switching-hysteresis.png
 ```
 

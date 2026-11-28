@@ -1,0 +1,14 @@
+{
+  "iec_coupling": {
+    "backend": "jax float64 on cpu",
+    "mesh": [
+      2,
+      16,
+      16
+    ],
+    "rk45_steps_total": 119205,
+    "seconds": 111.59,
+    "solver": "jax rk45 (stack)",
+    "steps": 30000
+  }
+}

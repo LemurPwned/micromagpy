@@ -12,9 +12,9 @@ CELL = (4e-9, 3e-9)
 
 
 def _random_m(stack, seed=0):
-    m = np.random.default_rng(seed).normal(size=stack.masks.shape + (3,))
-    m /= np.linalg.norm(m, axis=-1, keepdims=True)
-    return jnp.asarray(m * stack.masks[..., None])
+    m = np.random.default_rng(seed).normal(size=(3,) + stack.masks.shape)
+    m /= np.linalg.norm(m, axis=0, keepdims=True)
+    return jnp.asarray(m * stack.masks)
 
 
 def test_pair_tensors_match_mesh_and_reciprocity():
@@ -35,8 +35,8 @@ def test_pair_tensors_match_mesh_and_reciprocity():
 def test_single_layer_stack_matches_make_field():
     st = Stack([Layer(Ellipse(40e-9, 24e-9), 2e-9, ms=8e5, A=1.3e-11, K=3e5, kaxis=(1, 0, 1))], CELL)
     m = _random_m(st)
-    ref = mj.make_field(st.n + (1,), (*CELL, 2e-9), 8e5, 1.3e-11, K=3e5, kaxis=(1, 0, 1))(m[0][:, :, None])[:, :, 0]
-    np.testing.assert_allclose(np.asarray(st.field()(m)[0]), np.asarray(ref) * st.masks[0][..., None], atol=1e-8)
+    ref = mj.make_field(st.n + (1,), (*CELL, 2e-9), 8e5, 1.3e-11, K=3e5, kaxis=(1, 0, 1))(m[:, 0, :, :, None])[..., 0]
+    np.testing.assert_allclose(np.asarray(st.field()(m)[:, 0]), np.asarray(ref) * st.masks[0], atol=1e-8)
 
 
 def test_two_layers_match_mesh_with_empty_middle():
@@ -44,14 +44,15 @@ def test_two_layers_match_mesh_with_empty_middle():
     a, b = Layer(Bar(24e-9, 18e-9), t, ms=8e5, A=1.3e-11, K=2e5), Layer(Bar(24e-9, 18e-9), t, ms=8e5, A=1.3e-11, K=2e5)
     st = Stack([a, Spacer(t), b], CELL)
     m = _random_m(st, 1)
-    mesh = jnp.stack([m[0], jnp.zeros_like(m[0]), m[1]], 2)  # (nx, ny, 3 cells, 3)
+    mesh = jnp.stack([m[:, 0], jnp.zeros_like(m[:, 0]), m[:, 1]], -1)  # (3, nx, ny, 3 cells)
     # exchange along z couples nothing (middle is empty, Neumann edge on the others): compare without it
     ref = mj.make_field(st.n + (3,), (*CELL, t), 8e5, 1.3e-11, K=2e5)(mesh)
-    lap_z = (jnp.stack([mesh[:, :, 0], mesh[:, :, 0], mesh[:, :, 1]], 2) + jnp.stack([mesh[:, :, 1], mesh[:, :, 2], mesh[:, :, 2]], 2) - 2 * mesh)
+    z = lambda a, b, c: jnp.stack([mesh[..., a], mesh[..., b], mesh[..., c]], -1)  # noqa: E731
+    lap_z = z(0, 0, 1) + z(1, 2, 2) - 2 * mesh
     ref = ref - 2 * 1.3e-11 / (MU0 * 8e5) * lap_z / t**2
     got = st.field()(m)
-    np.testing.assert_allclose(np.asarray(got[0]), np.asarray(ref[:, :, 0]), atol=1e-8)
-    np.testing.assert_allclose(np.asarray(got[1]), np.asarray(ref[:, :, 2]), atol=1e-8)
+    np.testing.assert_allclose(np.asarray(got[:, 0]), np.asarray(ref[..., 0]), atol=1e-8)
+    np.testing.assert_allclose(np.asarray(got[:, 1]), np.asarray(ref[..., 2]), atol=1e-8)
 
 
 def test_iec_field_is_energy_gradient():
@@ -60,8 +61,8 @@ def test_iec_field_is_energy_gradient():
     m = _random_m(st, 2)
     h_iec = st.field()(m) - st.field(J1=0.0, J2=0.0)(m)
     grad = jax.grad(lambda mm: st.energy_iec(mm).sum())(m)  # dE/dm
-    V = (CELL[0] * CELL[1] * st.thickness * st.ms * MU0).reshape(-1, 1, 1, 1)
-    np.testing.assert_allclose(np.asarray(h_iec), np.asarray(-grad / V) * st.masks[..., None], rtol=1e-10, atol=1e-6)
+    V = (CELL[0] * CELL[1] * st.thickness * st.ms * MU0).reshape(-1, 1, 1)
+    np.testing.assert_allclose(np.asarray(h_iec), np.asarray(-grad / V) * st.masks, rtol=1e-10, atol=1e-6)
 
 
 def test_iec_sign_and_j1_sweeps_under_vmap():

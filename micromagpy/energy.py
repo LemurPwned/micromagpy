@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .config import DTYPE, GAMMA, MU0
+from .config import DTYPE, GAMMA, MU0, vec
 from .demag import compute_demag_tensor, compute_trivial_tensor
 from .fields import anisotropy_arrays, compute_hdemag, compute_hdmi, compute_hex, h_eff
 from .llg import normalize
@@ -31,7 +31,7 @@ def _tensor(n, dx, demag):
 def energies(m, dx, ms, A=0.0, K=0.0, kaxis=(0, 0, 1), h_ext=0.0, demag=True, D=0.0) -> dict:
     """Energy terms (J) and their sum for magnetisation ``m``."""
     m = np.ascontiguousarray(m, dtype=DTYPE)
-    n = m.shape[:3]
+    n = m.shape[1:]
     V = float(np.prod(dx))
     f_n = _tensor(n, dx, demag)
     e = {}
@@ -39,8 +39,8 @@ def energies(m, dx, ms, A=0.0, K=0.0, kaxis=(0, 0, 1), h_ext=0.0, demag=True, D=
     e["dmi"] = -0.5 * MU0 * ms * V * float(np.sum(m * compute_hdmi(D, ms, m, dx))) if D else 0.0
     e["demag"] = -0.5 * MU0 * ms * V * float(np.sum(m * ms * compute_hdemag(m, f_n, n)))
     hk, u = anisotropy_arrays(ms, K, kaxis, n)
-    e["anisotropy"] = -0.5 * MU0 * ms * V * float(np.sum(hk * np.einsum("...c,...c->...", m, u) ** 2))
-    h_ext = np.broadcast_to(np.asarray(h_ext, dtype=DTYPE), m.shape)
+    e["anisotropy"] = -0.5 * MU0 * ms * V * float(np.sum(hk * np.sum(m * u, 0) ** 2))
+    h_ext = np.broadcast_to(vec(np.asarray(h_ext, dtype=DTYPE)), m.shape)
     e["zeeman"] = -MU0 * ms * V * float(np.sum(m * h_ext))
     e["total"] = sum(e.values())
     return e
@@ -73,9 +73,9 @@ def relax(
         ``energy_every > 0``, an ``energy_history`` list of total energies.
     """
     m = normalize(np.array(m, dtype=DTYPE))
-    n = m.shape[:3]
+    n = m.shape[1:]
     f_n = _tensor(n, dx, demag)
-    h_ext_arr = np.broadcast_to(np.asarray(h_ext, dtype=DTYPE), m.shape)
+    h_ext_arr = np.broadcast_to(vec(np.asarray(h_ext, dtype=DTYPE)), m.shape)
 
     def field(mm, t=0.0):
         return h_eff(A=A, ms=ms, K=K, kaxis=kaxis, m=mm, m_pad=None, f_n_demag=f_n, n=n, dx=dx, D=D) + h_ext_arr

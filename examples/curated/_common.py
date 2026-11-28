@@ -14,7 +14,9 @@ import numpy as np
 
 # pool workers (spawn) have no __main__.__file__; they only compute and never write figures
 _MAIN = getattr(sys.modules["__main__"], "__file__", None)
-FIG_DIR = os.path.join(os.path.dirname(os.path.abspath(_MAIN or ".")), "results")
+# outputs land next to the script (each example has its own folder); compare/ keeps them in results/
+_HERE = os.path.dirname(os.path.abspath(_MAIN or "."))
+FIG_DIR = os.path.join(_HERE, "results") if os.path.basename(_HERE) == "compare" else _HERE
 if _MAIN:
     os.makedirs(FIG_DIR, exist_ok=True)
 
@@ -61,9 +63,10 @@ CURATED = os.path.dirname(os.path.abspath(__file__))
 
 def load_micromag(topic: str, name: str):
     """Data saved by a micromagnetic example, e.g. ``load_micromag("switching", "p-bit")``."""
-    path = os.path.join(CURATED, topic, "results", f"{name}.npz")
+    script = name.replace("-", "_")
+    path = os.path.join(CURATED, topic, script, f"{name}.npz")
     if not os.path.exists(path):
-        raise SystemExit(f"{path} not found: run {topic}/{name.replace('-', '_')}.py first")
+        raise SystemExit(f"{path} not found: run {topic}/{script}/{script}.py first")
     return np.load(path)
 
 
@@ -74,7 +77,7 @@ def demag_factors(n, dx, mask=None):
 
     mask = np.ones(n, bool) if mask is None else mask
     f = compute_demag_tensor(n, dx)
-    return [float(-compute_hdemag(mask[..., None] * np.eye(3)[c], f, n)[mask, c].mean()) for c in range(3)]
+    return [float(-compute_hdemag(np.eye(3)[c].reshape(3, 1, 1, 1) * mask, f, n)[c][mask].mean()) for c in range(3)]
 
 
 def macrospin(n, dx, ms, K, kaxis=(0, 0, 1), damping=0.01, mask=None, m0=(0, 0, 1), stt=None):
@@ -109,7 +112,7 @@ def stack_demag_factors(stack):
     out = []
     for layer, mask in zip(stack.layers, stack.masks):
         one = Stack([Layer(layer.shape, layer.thickness, ms=1.0)], stack.cell)
-        out.append([float(-np.asarray(one.field()(one.uniform(np.eye(3)[c])))[0][mask, c].mean()) for c in range(3)])
+        out.append([float(-np.asarray(one.field()(one.uniform(np.eye(3)[c])))[c, 0][mask].mean()) for c in range(3)])
     return out
 
 

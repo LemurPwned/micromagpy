@@ -1,0 +1,15 @@
+{
+  "sot_switching": {
+    "backend": "jax float64 on cpu",
+    "loops": 3,
+    "mesh": [
+      16,
+      16,
+      1
+    ],
+    "points_per_loop": 326,
+    "rk45_steps_total": 1873631,
+    "seconds": 548.3,
+    "solver": "jax rk45 pulse + relax (vmap)"
+  }
+}

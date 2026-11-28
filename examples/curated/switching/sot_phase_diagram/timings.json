@@ -1,0 +1,13 @@
+{
+  "sot_phase_diagram": {
+    "backend": "jax vmap heun float32 on NVIDIA GB10",
+    "mesh": [
+      16,
+      16,
+      1
+    ],
+    "seconds": 1048.73,
+    "simulations": 20000,
+    "steps": 20000
+  }
+}

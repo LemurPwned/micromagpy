@@ -26,8 +26,16 @@ MESHES = [
 
 def random_m(n, seed=0):
     rng = np.random.default_rng(seed)
-    m = rng.normal(size=n + (3,))
-    return m / np.linalg.norm(m, axis=-1, keepdims=True)
+    m = rng.normal(size=(3,) + n)
+    return m / np.linalg.norm(m, axis=0, keepdims=True)
+
+
+def aos(a):  # the reference implementation uses the old n + (3,) layout
+    return np.moveaxis(a, 0, -1)
+
+
+def soa(a):
+    return np.moveaxis(a, -1, 0)
 
 
 @pytest.mark.parametrize("n,dx", MESHES)
@@ -55,9 +63,9 @@ def test_demag_tensor_is_scale_invariant(scale):
 @pytest.mark.parametrize("n,dx", MESHES)
 def test_hdemag_matches_reference(n, dx):
     m = random_m(n)
-    expected = ref.hdemag(
-        m, ref.demag_tensor_real(n, tuple(d / max(dx) for d in dx)), n
-    )
+    expected = soa(ref.hdemag(
+        aos(m), ref.demag_tensor_real(n, tuple(d / max(dx) for d in dx)), n
+    ))
     got = compute_hdemag(m, compute_demag_tensor(n, dx), n)
     np.testing.assert_allclose(got, expected, atol=1e-10)
 
@@ -65,8 +73,8 @@ def test_hdemag_matches_reference(n, dx):
 def test_hdemag_accepts_padded_input():
     n, dx = MESHES[0]
     m = random_m(n)
-    m_pad = np.zeros([2 * k - 1 for k in n] + [3])
-    m_pad[: n[0], : n[1], : n[2]] = m
+    m_pad = np.zeros([3] + [2 * k - 1 for k in n])
+    m_pad[:, : n[0], : n[1], : n[2]] = m
     f = compute_demag_tensor(n, dx)
     np.testing.assert_allclose(compute_hdemag(m_pad, f, n), compute_hdemag(m, f, n))
 
@@ -83,7 +91,7 @@ def test_exchange_matches_reference(n, dx):
     m = random_m(n)
     np.testing.assert_allclose(
         compute_hex(1.3e-11, 8e5, m, dx, n),
-        ref.hex_field(1.3e-11, 8e5, m, dx, n),
+        soa(ref.hex_field(1.3e-11, 8e5, aos(m), dx, n)),
         rtol=1e-12,
         atol=1e-6,
     )
@@ -93,7 +101,7 @@ def test_anisotropy_field_general_axis():
     m = random_m((3, 3, 1))
     u = np.array([1.0, 1.0, 0.0]) / np.sqrt(2)
     h = compute_anisotropy_field(8e5, 1e5, m, (1, 1, 0))
-    expected = 2 * 1e5 / (MU0 * 8e5) * (m @ u)[..., None] * u
+    expected = soa(2 * 1e5 / (MU0 * 8e5) * (aos(m) @ u)[..., None] * u)
     np.testing.assert_allclose(h, expected)
 
 
@@ -120,7 +128,7 @@ def test_llg_matches_reference():
     h = random_m(n, 1) * 1e5
     np.testing.assert_allclose(
         pure_llg(0.1, GAMMA, m, h, 1e-13),
-        ref.pure_llg(0.1, GAMMA, m, h, 1e-13),
+        soa(ref.pure_llg(0.1, GAMMA, aos(m), aos(h), 1e-13)),
         atol=1e-13,
     )
 
@@ -128,15 +136,15 @@ def test_llg_matches_reference():
 def test_ll_operator_is_perpendicular_to_m():
     m = random_m((5, 4, 2))
     dm = ll_operator(0.3, GAMMA, m, random_m((5, 4, 2), 2) * 1e4)
-    np.testing.assert_allclose(np.sum(dm * m, axis=-1), 0.0, atol=1e-6)
+    np.testing.assert_allclose(np.sum(dm * m, axis=0), 0.0, atol=1e-6)
 
 
 def test_llg_keeps_empty_cells_empty():
     m = random_m((4, 4, 1))
-    m[0, 0] = 0.0
+    m[:, 0, 0] = 0.0
     out = pure_llg(0.1, GAMMA, m, np.ones_like(m) * 1e4, 1e-13)
     assert np.all(np.isfinite(out))
-    np.testing.assert_array_equal(out[0, 0], 0.0)
+    np.testing.assert_array_equal(out[:, 0, 0], 0.0)
 
 
 def test_torque_reduces_to_llg():
@@ -154,7 +162,7 @@ def test_per_cell_anisotropy():
     K = np.linspace(1e4, 5e5, np.prod(n)).reshape(n)
     axes = random_m(n, 6)
     h = compute_anisotropy_field(8e5, K, m, axes)
-    expected = (2 * K / (MU0 * 8e5) * np.sum(m * axes, axis=-1))[..., None] * axes
+    expected = 2 * K / (MU0 * 8e5) * np.sum(m * axes, axis=0) * axes
     np.testing.assert_allclose(h, expected, rtol=1e-12)
     f = compute_trivial_tensor(n)
     np.testing.assert_allclose(h_eff(0.0, 8e5, K, axes, m, None, f, n, (5e-9,) * 3), expected, rtol=1e-12)

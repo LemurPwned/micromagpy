@@ -78,9 +78,9 @@ from micromagpy.simulation import simulate
 n, dx = (100, 25, 1), (5e-9, 5e-9, 3e-9)  # cells, cell size (m)
 ms, A = 8e5, 1.3e-11                       # Ms (A/m), exchange stiffness (J/m)
 
-m = np.zeros(n + (3,))                     # starting guess for the s-state
-m[1:-1, :, :, 0] = 1.0
-m[(-1, 0), :, :, 1] = 1.0
+m = np.zeros((3,) + n)                     # starting guess for the s-state
+m[0, 1:-1] = 1.0
+m[1, [-1, 0]] = 1.0
 
 demag = compute_demag_tensor(n, dx)        # computed once, reused by both calls
 s_state = relax(m, dx, ms, A=A, demag=demag)["m"]
@@ -97,9 +97,13 @@ and the final magnetisation `m`. A full SP4 script with plots is in
 
 ## Features
 
-All fields are in A/m. The magnetisation is an array of shape `n + (3,)`
-(`n = (nx, ny, nz)`) holding unit vectors; cells with `|m| = 0` are
-non-magnetic and are left out of averages.
+All fields are in A/m. The magnetisation is an array of shape `(3,) + n`
+(`n = (nx, ny, nz)`, components first: `m[0]` is `m_x` on the whole mesh)
+holding unit vectors; cells with `|m| = 0` are non-magnetic and are left out
+of averages. 3-vectors (fields, axes, polarisations) broadcast over the mesh;
+`micromagpy.config.vec(v)` reshapes one to `(3, 1, 1, 1)` for your own
+arithmetic. Components first keeps every component contiguous, which the
+FFT and the GPU need (about 10% faster per step than components last on a GB10).
 
 ### Mesh and shapes
 
@@ -109,12 +113,12 @@ from micromagpy.shapes import circular_mask, elliptical_mask, init_m, span_grid
 
 n, dx = (32, 32, 1), (4e-9, 4e-9, 2e-9)
 m, _ = init_m(n)                       # SP4-like starting state
-grid = span_grid(n)                    # index grid of shape (4,) + n + (3,)
-disk = circular_mask(16, 16, 15, grid) # boolean mask of shape n + (3,), radius in cells
+grid = span_grid(n)                    # index grid of shape (4, 3) + n
+disk = circular_mask(16, 16, 15, grid) # boolean mask of shape (3,) + n, radius in cells
 ellipse = elliptical_mask(16, 16, 15, 8, grid)
 
-m = np.zeros(n + (3,))
-m[..., 2] = 1.0
+m = np.zeros((3,) + n)
+m[2] = 1.0
 m = np.where(disk, m, 0.0)             # a disk; cells outside it are empty
 ```
 
@@ -134,8 +138,8 @@ from micromagpy.demag import compute_demag_tensor, compute_trivial_tensor
 from micromagpy.fields import compute_hdemag
 
 n, dx, ms = (32, 8, 1), (5e-9, 5e-9, 3e-9), 8e5
-m = np.zeros(n + (3,))
-m[..., 0] = 1.0
+m = np.zeros((3,) + n)
+m[0] = 1.0
 f_n = compute_demag_tensor(n, dx)      # pass as demag=f_n to simulate/relax/energies
 h_d = ms * compute_hdemag(m, f_n, n)   # compute_hdemag returns H_d in units of Ms
 no_demag = compute_trivial_tensor(n)   # or demag=False
@@ -145,7 +149,7 @@ no_demag = compute_trivial_tensor(n)   # or demag=False
 
 Exchange is `2A/(mu0 Ms) ∇²m` with Neumann boundaries. Uniaxial anisotropy
 is `2K/(mu0 Ms) (m·u) u`; `K` can be a scalar or an array of shape `n`, and
-the axis `kaxis` a vector or an array of shape `n + (3,)`. This allows grains
+the axis `kaxis` a vector or an array of shape `(3,) + n`. This allows grains
 or domains with their own anisotropy.
 
 ```python
@@ -156,8 +160,8 @@ from micromagpy.noise import voronoi_grains
 
 n, dx, ms, A = (32, 32, 1), (4e-9, 4e-9, 2e-9), 8e5, 1.3e-11
 rng = np.random.default_rng(0)
-m = rng.normal(size=n + (3,))
-m /= np.linalg.norm(m, axis=-1, keepdims=True)
+m = rng.normal(size=(3,) + n)
+m /= np.linalg.norm(m, axis=0, keepdims=True)
 
 h_ex = compute_hex(A, ms, m, dx)
 h_k = compute_anisotropy_field(ms, 5e5, m, (0, 0, 1))
@@ -166,12 +170,12 @@ h_k = compute_anisotropy_field(ms, 5e5, m, (0, 0, 1))
 grains = voronoi_grains(n, 20, seed=0)             # labels 1..20, shape n
 axes = rng.normal(size=(21, 3))
 K = rng.normal(5e5, 5e4, size=21)[grains]          # shape n
-kaxis = axes[grains]                               # shape n + (3,)
+kaxis = np.moveaxis(axes[grains], -1, 0)          # shape (3,) + n
 h = h_eff(A, ms, K, kaxis, m, None, compute_demag_tensor(n, dx), n, dx)  # demag + exchange + anisotropy
 ```
 
 The Zeeman field goes to `simulate`, `relax` and `energies` as `h_ext`. It can
-be a 3-vector, an array of shape `n + (3,)` or, for `simulate`, a callable
+be a 3-vector, an array of shape `(3,) + n` or, for `simulate`, a callable
 `h_ext(t)`:
 
 ```python
@@ -218,8 +222,8 @@ import numpy as np
 from micromagpy.simulation import simulate
 
 n, dx = (8, 8, 1), (4e-9, 4e-9, 1e-9)
-m = np.zeros(n + (3,))
-m[..., 2] = 1.0
+m = np.zeros((3,) + n)
+m[2] = 1.0
 res = simulate(m, dx, 8.2e5, 1.3e-11, 0.01, 1e-12, 200, K=4.89e5, kaxis=(0, 0, 1),
                h_ext=(1e4, 0, 7e5), solver="rk45", tol=1e-5,
                callback=lambda i, t, mm: None, record_every=10)
@@ -242,9 +246,9 @@ import numpy as np
 from micromagpy.energy import energies, relax
 
 n, dx, ms, A = (40, 10, 1), (5e-9, 5e-9, 3e-9), 8e5, 1.3e-11
-m = np.zeros(n + (3,))
-m[1:-1, :, :, 0] = 1.0
-m[(-1, 0), :, :, 1] = 1.0
+m = np.zeros((3,) + n)
+m[0, 1:-1] = 1.0
+m[1, [-1, 0]] = 1.0
 r = relax(m, dx, ms, A=A, torque_tol=1e-3, energy_every=10)
 print(r["converged"], r["steps"], r["energies"]["total"])
 e = energies(r["m"], dx, ms, A=A, h_ext=(1e3, 0, 0))   # dict: exchange, demag, anisotropy, zeeman, total
@@ -262,8 +266,8 @@ from micromagpy.noise import ThermalField
 from micromagpy.simulation import simulate
 
 n, dx, ms, alpha, dt = (16, 16, 1), (4e-9, 4e-9, 2e-9), 8e5, 0.02, 5e-14
-m = np.zeros(n + (3,))
-m[..., 2] = 1.0
+m = np.zeros((3,) + n)
+m[2] = 1.0
 thermal = ThermalField(n, dx, ms, alpha, temperature=300.0, dt=dt, seed=1)
 res = simulate(m, dx, ms, 1.3e-11, alpha, dt, 200, K=6e5, noise=[thermal], solver="heun")
 ```
@@ -313,8 +317,8 @@ from micromagpy.noise import (AnisotropyNoise, ColouredNoiseField, ThermalField,
 from micromagpy.simulation import simulate
 
 n, dx, ms, alpha, dt = (32, 32, 1), (4e-9, 4e-9, 2e-9), 8e5, 0.02, 5e-14
-m = np.zeros(n + (3,))
-m[..., 2] = 1.0
+m = np.zeros((3,) + n)
+m[2] = 1.0
 grains = voronoi_grains(n, 30, seed=0)
 noise = [
     ColouredNoiseField(n, 2e3, alpha=1.0, dt=dt, regions=grains, volume_scaling=True, seed=1),
@@ -368,8 +372,8 @@ from micromagpy.simulation import simulate
 from micromagpy.torques import SOT, STT
 
 n, dx, ms, alpha = (16, 16, 1), (4e-9, 4e-9, 1e-9), 8e5, 0.05
-m = np.zeros(n + (3,))
-m[..., 2] = 1.0
+m = np.zeros((3,) + n)
+m[2] = 1.0
 sot = SOT(Hfl=0.0, Hdl=drivers.pulse(2e4, start=0.0, width=0.5e-9), p=(0, 1, 0))  # A/m
 stt = STT(j=-5e10, p=(0, 0, 1), thickness=1e-9, ms=ms, polarisation=0.6, spacer_lambda=1.0)
 res = simulate(m, dx, ms, 1.3e-11, alpha, 1e-12, 100, K=8e5, h_ext=(2e4, 0, 0),
@@ -386,7 +390,7 @@ pillar = Ellipse(64e-9, 64e-9)                       # or Bar(lx, ly); centred, 
 saf = Stack([Layer(pillar, 1.0e-9, ms=8e5, A=1.5e-11, K=9e5),
              Spacer(0.8e-9, J1=-1e-3, J2=0.0),         # IEC, J/m^2 (cmtj convention)
              Layer(pillar, 1.2e-9, ms=9e5, A=1.5e-11, K=8e5)], cell=(4e-9, 4e-9))
-m = saf.relax(saf.uniform([(0, 0, 1), (0, 0, -1)]), h_ext=(0, 0, 5e4))["m"]   # (layers, nx, ny, 3)
+m = saf.relax(saf.uniform([(0, 0, 1), (0, 0, -1)]), h_ext=(0, 0, 5e4))["m"]   # (3, layers, nx, ny)
 out = saf.run(m, dt=1e-12, steps=5000, h_ext=lambda t: jnp.array([1e4, 0, 5e4]), solver="rk45")
 out["m_avg"]                                          # (records, layers, 3)
 ```
@@ -437,21 +441,8 @@ Newell sum becomes `f`/`g` evaluated once per node (vectorised NumPy) and a
 separable second difference (0.1 s for 64x64x16; the original pure-Python code
 took 26 s for 100x25x1).
 
-From [`benchmarks/benchmark.py`](https://github.com/LemurPwned/micromagpy/blob/master/benchmarks/benchmark.py):
-one step is `h_eff` (demag, exchange) plus one Euler LLG update. JAX steps are
-timed inside a `lax.scan`, as `jax_backend.run` integrates. Results are in
-`benchmarks/figures/benchmark_mac.json` (Apple M5 Pro, 18 cores) and
-`benchmark_dgx.json` (NVIDIA DGX Spark, GB10 GPU):
-
-| mesh | original NumPy | numba (removed) | JAX f64, M5 Pro CPU | JAX f64, GB10 | JAX f32, GB10 | demag tensor, original | demag tensor, numba |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| 100x25x1 | 1.14 ms | 0.48 ms (2x) | 0.166 ms (7x) | 0.092 ms (12x) | 0.039 ms (29x) | 11.5 s | 2 ms |
-| 256x256x1 | 37.21 ms | 1.33 ms (28x) | 1.525 ms (24x) | 0.732 ms (51x) | 0.123 ms (303x) | not run | 24 ms |
-| 64x64x16 | 87.48 ms | 2.33 ms (38x) | 2.774 ms (32x) | 1.511 ms (58x) | 0.35 ms (250x) | not run | 25 ms |
-
-Times per step on the M5 Pro unless marked GB10; speed-ups are relative to the original NumPy on the M5 Pro. Demag tensor times on the M5 Pro; the vectorised NumPy version that replaced numba takes 6 ms for 100x25x1 and 0.1 s for 64x64x16.
-
-![benchmark](https://raw.githubusercontent.com/LemurPwned/micromagpy/master/benchmarks/figures/benchmark.png)
+Per-step timings of the NumPy, former numba and JAX paths are in
+[`benchmarks/README.md`](https://github.com/LemurPwned/micromagpy/blob/master/benchmarks/README.md#step-kernels).
 
 ### JAX backend (GPU, batched sweeps)
 
@@ -476,7 +467,7 @@ number of accepted steps.
 ```python
 # hysteresis sweep: relax at every field, starting from the previous state
 field = mj.make_field(n, dx, ms, A, K=Ku, kaxis=(1, 0, 0))
-point = lambda m, h: (lambda r: (r["m"], r["m"][..., 0].mean()))(
+point = lambda m, h: (lambda r: (r["m"], r["m"][0].mean()))(
     mj.relax(m, field, ms, h_ext=jnp.array([h, 0, 0]), torque_tol=1e-4, tol=1e-6))
 mx = jax.jit(lambda m0, H: jax.lax.scan(point, m0, H)[1])(m0, H_values)
 ```
@@ -492,35 +483,24 @@ sweep = jax.jit(jax.vmap(lambda H, key: mj.run(
 m_avg = sweep(H_values, jax.random.split(jax.random.PRNGKey(0), len(H_values)))
 ```
 
-From [`benchmarks/benchmark_jax.py`](https://github.com/LemurPwned/micromagpy/blob/master/benchmarks/benchmark_jax.py)
-(time per Heun step of one simulation, and 64 thermal runs of a 16x16x1 mesh,
-2000 steps each, e.g. a field sweep; measured against the former numba path).
-Machines: Apple M5 Pro (18 cores), NVIDIA DGX Spark (GB10 GPU, 20-core Grace CPU):
+Timings against the former numba path, on CPU and GPU, are in
+[`benchmarks/README.md`](https://github.com/LemurPwned/micromagpy/blob/master/benchmarks/README.md#jax-vs-numba).
 
-| mesh | numba, M5 Pro | numba, Grace | JAX f64, GB10 | JAX f32, GB10 |
-| --- | --- | --- | --- | --- |
-| 100x25x1 | 2.25 ms | 1.24 ms | 0.18 ms | 0.069 ms |
-| 256x256x1 | 7.9 ms | 18.4 ms | 1.41 ms | 0.24 ms |
-| 64x64x16 | 16.3 ms | 24.3 ms | 3.06 ms | 0.73 ms |
-| 512x512x1 | 27.9 ms | 30.9 ms | 7.6 ms | 1.97 ms |
-| 1024x1024x1 | 95.6 ms | 96.3 ms | 35.6 ms | 12.2 ms |
-| 64 x 16x16x1 thermal runs | 221 s (11.5 s in a 1-thread process pool) | 35.5 s | 0.69 s | 0.20 s |
+### vs mumax3
 
-On a CPU the JAX backend ranged from 1.3x slower (1024x1024, float64) to 3x
-faster (small meshes, no per-step Python overhead) than numba for one
-simulation, and 6-40x faster for batches of small meshes.
-On the GPU, float32 is 3-6x faster than float64 (the GB10 has little FP64
-throughput).
-
-![benchmark_jax](https://raw.githubusercontent.com/LemurPwned/micromagpy/master/benchmarks/figures/benchmark_jax.png)
+On the same GB10 micromagpy (float64) solves standard problem #4 1.5–2.2x and
+the FMR standard problem about 1.6x faster than mumax3 3.12; a float32 RK4
+step is within 3 % of mumax3 at 2048x2048 and 1.6x slower at 1024x1024.
+Tables, figure and method:
+[`benchmarks/README.md`](https://github.com/LemurPwned/micromagpy/blob/master/benchmarks/README.md#vs-mumax3).
 
 ## Curated examples
 
 [`examples/curated/`](https://github.com/LemurPwned/micromagpy/tree/master/examples/curated)
 holds micromagnetic versions of the
 [cmtj curated examples](https://github.com/LemurPwned/cmtj/tree/master/curated-examples),
-in topic folders with their figures, one page per example and run times in
-each folder's `results/`:
+in topic folders. Each example has its own folder with the script, its
+figures, run times and a README that explains the physics:
 
 * `noise/`: 1/f generator spectra, seeded reproducible noise, thermal noise of
   PMA / IMA domains with dispersed anisotropy (animated), noise spectrograms;

@@ -14,7 +14,7 @@ With ``gamma' = gamma0 / (1 + alpha^2)`` the LLG right-hand side becomes
 
 Amplitudes may be scalars, per-cell arrays of shape ``n``, callables of time or
 :mod:`micromagpy.drivers` (converted once with :func:`~micromagpy.drivers.as_driver`);
-``p`` may be a 3-vector or a per-cell array ``n + (3,)`` (also as a driver). A
+``p`` may be a 3-vector or a per-cell array ``(3,) + n`` (also as a driver). A
 ``mask`` restricts the torque to part of the mesh (e.g. the area under a
 Hall bar or a nanopillar).
 """
@@ -23,22 +23,22 @@ from __future__ import annotations
 
 import numpy as np
 
-from .config import DTYPE, ELECTRON_CHARGE, HBAR, MU0  # noqa: F401  (constants re-exported)
+from .config import DTYPE, ELECTRON_CHARGE, HBAR, MU0, vec  # noqa: F401  (constants re-exported)
 from .drivers import as_driver
 
 
 def _torque_kernel(m, p, afl, adl, pref, out):
     """out += -pref (afl m x p + adl m x (m x p))."""
-    q = np.cross(m, p)
-    out -= pref * (afl[..., None] * q + adl[..., None] * np.cross(m, q))
+    q = np.cross(m, p, axis=0)
+    out -= pref * (afl * q + adl * np.cross(m, q, axis=0))
 
 
 def _polarisation(p, n):
     p = np.asarray(p, dtype=DTYPE)
     if p.shape == (3,):
         norm = np.linalg.norm(p)
-        return np.broadcast_to(p / norm if norm else p, tuple(n) + (3,))
-    norm = np.linalg.norm(p, axis=-1, keepdims=True)
+        return np.broadcast_to(vec(p / norm if norm else p), (3,) + tuple(n))
+    norm = np.linalg.norm(p, axis=0, keepdims=True)
     return np.divide(p, norm, out=np.zeros(p.shape, dtype=DTYPE), where=norm > 0)
 
 
@@ -49,9 +49,9 @@ class _Torque:
         self._p_cache = None  # normalised polarisation for a constant p, per mesh shape
 
     def unit_p(self, t: float, n: tuple) -> np.ndarray:
-        """Unit polarisation broadcast to ``n + (3,)``."""
+        """Unit polarisation broadcast to ``(3,) + n``."""
         if self.p.constant:
-            if self._p_cache is None or self._p_cache.shape[:3] != tuple(n):
+            if self._p_cache is None or self._p_cache.shape[1:] != tuple(n):
                 self._p_cache = _polarisation(self.p(t), n)
             return self._p_cache
         return _polarisation(self.p(t), n)
@@ -61,12 +61,12 @@ class _Torque:
 
     def add_rhs(self, m: np.ndarray, t: float, alpha: float, gamma: float, out: np.ndarray):
         """Add this torque's dm/dt to ``out`` (in place)."""
-        n = m.shape[:3]
+        n = m.shape[1:]
         afl, adl = self.coefficients(m, t, alpha)
         afl = np.broadcast_to(np.asarray(afl, dtype=DTYPE), n)
         adl = np.broadcast_to(np.asarray(adl, dtype=DTYPE), n)
         if self.mask is not None:
-            mask = self.mask.any(axis=-1) if self.mask.shape == tuple(n) + (3,) else self.mask.reshape(n)
+            mask = self.mask.any(axis=0) if self.mask.shape == (3,) + tuple(n) else self.mask.reshape(n)
             afl, adl = afl * mask, adl * mask
         _torque_kernel(m, self.unit_p(t, n), afl, adl, gamma / (1 + alpha**2), out)
         return out
@@ -136,8 +136,8 @@ class STT(_Torque):
         return HBAR * np.asarray(self.j(t), dtype=DTYPE) / (ELECTRON_CHARGE * MU0 * self.ms * self.thickness)
 
     def eta(self, m, t=0.0):
-        p = self.unit_p(t, m.shape[:3])
-        mp = np.einsum("...c,...c->...", m, p)
+        p = self.unit_p(t, m.shape[1:])
+        mp = np.sum(m * p, 0)
         lam = self.spacer_lambda
         if self.alternative:
             return self.polarisation / (1 + lam * mp)

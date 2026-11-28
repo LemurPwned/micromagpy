@@ -1,13 +1,13 @@
 """Effective field contributions.
 
-All fields are in A/m and act on arrays of shape ``n + (3,)``.
+All fields are in A/m and act on arrays of shape ``(3,) + n``.
 Vectorised NumPy reference path; :func:`micromagpy.jax_backend.make_field`
 is the same discretisation compiled with JAX.
 """
 
 import numpy as np
 
-from .config import DTYPE, MU0
+from .config import DTYPE, MU0, vec
 from .fft import fft_axes, irfftn, padded_shape, rfftn
 
 
@@ -20,10 +20,10 @@ def _unit_axis(axis) -> np.ndarray:
 
 
 def anisotropy_arrays(ms, K, kaxis, n):
-    """Per-cell ``Hk = 2K/(mu0 Ms)`` of shape ``n`` and unit axes ``n + (3,)``.
+    """Per-cell ``Hk = 2K/(mu0 Ms)`` of shape ``n`` and unit axes ``(3,) + n``.
 
     ``K`` may be a scalar or an array of shape ``n``; ``kaxis`` a 3-vector or
-    an array of shape ``n + (3,)`` (normalised per cell; zero vectors allowed
+    an array of shape ``(3,) + n`` (normalised per cell; zero vectors allowed
     where ``K == 0``). Scalars are broadcast without copying.
     """
     n = tuple(int(k) for k in n)
@@ -31,37 +31,37 @@ def anisotropy_arrays(ms, K, kaxis, n):
     hk = np.broadcast_to(hk, n)
     u = np.asarray(kaxis, dtype=DTYPE)
     if u.shape == (3,):
-        u = np.broadcast_to(_unit_axis(u) if np.any(u) else u, n + (3,))
+        u = np.broadcast_to(vec(_unit_axis(u) if np.any(u) else u), (3,) + n)
     else:
-        u = np.broadcast_to(u, n + (3,))
-        norm = np.linalg.norm(u, axis=-1, keepdims=True)
-        u = np.divide(u, norm, out=np.zeros(n + (3,), dtype=DTYPE), where=norm > 0)
+        u = np.broadcast_to(u, (3,) + n)
+        norm = np.linalg.norm(u, axis=0, keepdims=True)
+        u = np.divide(u, norm, out=np.zeros((3,) + n, dtype=DTYPE), where=norm > 0)
     return hk, u
 
 
 def _exchange_anisotropy_kernel(m, hd, scale_d, out, cex, idx2, hk, u, add_hd):
     """out = [scale_d * hd] + cex * laplacian(m) + hk * (m . u) u.
 
-    ``hk`` has shape n and ``u`` shape n + (3,) (per-cell uniaxial anisotropy).
+    ``hk`` has shape n and ``u`` shape (3,) + n (per-cell uniaxial anisotropy).
     Neumann (edge-replicated) boundaries; ``hd`` is only read if ``add_hd``.
     """
-    mp = np.pad(m, ((1, 1), (1, 1), (1, 1), (0, 0)), mode="edge")
+    mp = np.pad(m, ((0, 0), (1, 1), (1, 1), (1, 1)), mode="edge")
     out[...] = cex * (
-        (mp[2:, 1:-1, 1:-1] + mp[:-2, 1:-1, 1:-1] - 2 * m) * idx2[0]
-        + (mp[1:-1, 2:, 1:-1] + mp[1:-1, :-2, 1:-1] - 2 * m) * idx2[1]
-        + (mp[1:-1, 1:-1, 2:] + mp[1:-1, 1:-1, :-2] - 2 * m) * idx2[2]
-    ) + (hk * np.sum(m * u, -1))[..., None] * u
+        (mp[:, 2:, 1:-1, 1:-1] + mp[:, :-2, 1:-1, 1:-1] - 2 * m) * idx2[0]
+        + (mp[:, 1:-1, 2:, 1:-1] + mp[:, 1:-1, :-2, 1:-1] - 2 * m) * idx2[1]
+        + (mp[:, 1:-1, 1:-1, 2:] + mp[:, 1:-1, 1:-1, :-2] - 2 * m) * idx2[2]
+    ) + hk * np.sum(m * u, 0) * u
     if add_hd:
         out += scale_d * hd
 
 
 def _dmi_kernel(m, out, cx, cy):
     """out += cx y x (m[i+1] - m[i-1]) - cy x x (m[j+1] - m[j-1]); missing neighbours are 0."""
-    m0 = np.pad(m, ((1, 1), (1, 1), (0, 0), (0, 0)))
-    gx, gy = m0[2:, 1:-1] - m0[:-2, 1:-1], m0[1:-1, 2:] - m0[1:-1, :-2]
-    out[..., 0] += cx * gx[..., 2]
-    out[..., 1] += cy * gy[..., 2]
-    out[..., 2] -= cx * gx[..., 0] + cy * gy[..., 1]
+    m0 = np.pad(m, ((0, 0), (1, 1), (1, 1), (0, 0)))
+    gx, gy = m0[:, 2:, 1:-1] - m0[:, :-2, 1:-1], m0[:, 1:-1, 2:] - m0[:, 1:-1, :-2]
+    out[0] += cx * gx[2]
+    out[1] += cy * gy[2]
+    out[2] -= cx * gx[0] + cy * gy[1]
 
 
 def add_hdmi(out: np.ndarray, m: np.ndarray, D: float, ms: float, dx: tuple) -> np.ndarray:
@@ -88,8 +88,8 @@ def compute_hdmi(D: float, ms: float, m: np.ndarray, dx: tuple) -> np.ndarray:
 
 def compute_anisotropy_field(ms: float, K, m: np.ndarray, axis) -> np.ndarray:
     """Uniaxial anisotropy field ``2K/(mu0 Ms) (m . u) u`` (K, axis scalar/vector or per cell)."""
-    hk, u = anisotropy_arrays(ms, K, axis, m.shape[:3])
-    return (hk * np.einsum("...c,...c->...", m, u))[..., None] * u
+    hk, u = anisotropy_arrays(ms, K, axis, m.shape[1:])
+    return hk * np.sum(m * u, 0) * u
 
 
 def compute_hex(
@@ -99,7 +99,7 @@ def compute_hex(
     m = np.ascontiguousarray(m, dtype=DTYPE)
     out = np.empty_like(m)
     idx2 = np.array([1.0 / d**2 for d in dx], dtype=DTYPE)
-    hk, u = anisotropy_arrays(ms, 0.0, np.zeros(3), m.shape[:3])
+    hk, u = anisotropy_arrays(ms, 0.0, np.zeros(3), m.shape[1:])
     _exchange_anisotropy_kernel(m, m, 0.0, out, 2 * A / (MU0 * ms), idx2, hk, u, False)
     return out
 
@@ -107,7 +107,7 @@ def compute_hex(
 def _tensor_multiply(fn, fm, out):
     """out = N(k) . m(k) for the symmetric tensor (xx, xy, xz, yy, yz, zz)."""
     for c, r in enumerate(((0, 1, 2), (1, 3, 4), (2, 4, 5))):
-        out[..., c] = fn[..., r[0]] * fm[..., 0] + fn[..., r[1]] * fm[..., 1] + fn[..., r[2]] * fm[..., 2]
+        out[c] = fn[..., r[0]] * fm[0] + fn[..., r[1]] * fm[1] + fn[..., r[2]] * fm[2]
 
 
 def compute_hdemag(
@@ -116,7 +116,7 @@ def compute_hdemag(
     """Demagnetisation field (in units of Ms) by FFT convolution.
 
     ``m_pad`` can either be the zero-padded magnetisation of shape
-    ``(2n - 1) + (3,)`` or the unpadded magnetisation of shape ``n + (3,)``;
+    ``(3,) + (2n - 1)`` or the unpadded magnetisation of shape ``(3,) + n``;
     in the latter case the padding is done implicitly by the FFT.
     """
     n = tuple(int(k) for k in n)
@@ -124,8 +124,8 @@ def compute_hdemag(
         axes = fft_axes(n)
     axes = tuple(axes)
     m_in = m_pad
-    if m_in.shape[:3] != n:
-        m_in = m_in[: n[0], : n[1], : n[2], :]
+    if m_in.shape[1:] != n:
+        m_in = m_in[:, : n[0], : n[1], : n[2]]
     if not axes:  # single cell: tensor is just a constant
         fm = m_in.astype(np.complex128)
         out = np.empty_like(fm)
@@ -133,17 +133,17 @@ def compute_hdemag(
         return out.real.copy()
     pshape = padded_shape(n)
     s = [pshape[a] for a in axes]
-    fm = rfftn(m_in, s=s, axes=axes)
+    fm = rfftn(m_in, s=s, axes=[a + 1 for a in axes])
     out = np.empty_like(fm)
     _tensor_multiply(f_n_demag, fm, out)
-    h = irfftn(out, s=s, axes=axes)
-    return h[: n[0], : n[1], : n[2], :]
+    h = irfftn(out, s=s, axes=[a + 1 for a in axes])
+    return h[:, : n[0], : n[1], : n[2]]
 
 
 def h_eff(A, ms, K, kaxis, m, m_pad, f_n_demag, n, dx, D=0.0):
     """Demag + exchange + uniaxial anisotropy (+ interfacial DMI if ``D``) field (A/m).
 
-    ``K`` / ``kaxis`` may be per cell (shapes ``n`` / ``n + (3,)``), e.g. for
+    ``K`` / ``kaxis`` may be per cell (shapes ``n`` / ``(3,) + n``), e.g. for
     grains or domains with different anisotropy, see :func:`anisotropy_arrays`.
     """
     n = tuple(int(k) for k in n)

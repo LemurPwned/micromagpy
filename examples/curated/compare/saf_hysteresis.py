@@ -12,7 +12,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "switching"))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "switching", "_common"))
 from _common import fig_path, load_micromag, stack_demag_factors, timed  # noqa: E402
 from saf_hysteresis import J1, J2, KU, MS, T1, T2, interlayer_angle, m_parallel, make_stack  # noqa: E402
 
